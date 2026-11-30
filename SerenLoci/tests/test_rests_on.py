@@ -47,7 +47,7 @@ def house(impl):
                   why="design note, 22 Oct: only touch what is going to age out.")
     impl.set_fact(project=HIP, key="the-brief-is-optional", value="The brief is optional context.",
                   why="The aging clock picks what is drafted.")
-    impl.set_fact(project="wren", key="session-end-routine", value="Write a brief when the shorts miss something.",
+    impl.set_fact(project="alice", key="session-end-routine", value="Write a brief when the shorts miss something.",
                   why="The brief is context now.")
     impl.set_fact(key="seren-license", value="Every Seren repo is AGPL-3.0.", why="No rug-pulls.")
     return impl
@@ -57,19 +57,19 @@ def test_cite_and_read_both_ways(house):
     r = house.cite_fact(project=HIP, key="the-brief-is-optional",
                         rests_on_project=HIP, rests_on_key="sleep-touches-only-the-aging")
     assert r["ok"] and r["note"] == "cited"
-    assert house.cite_fact(project="wren", key="session-end-routine", rests_on_project=HIP,
+    assert house.cite_fact(project="alice", key="session-end-routine", rests_on_project=HIP,
                            rests_on_key="the-brief-is-optional", why="optional, so only when it adds")["ok"]
-    assert house.cite_fact(project="wren", key="session-end-routine",
+    assert house.cite_fact(project="alice", key="session-end-routine",
                            rests_on_key="seren-license")["ok"], "several, across projects"
     g = house.get_fact(project=HIP, key="the-brief-is-optional")
     assert [(c["project"], c["key"]) for c in g["rests_on"]] == [(HIP, "sleep-touches-only-the-aging")]
     assert g["rests_on"][0]["value"] == "A sleep decides only what is aging."
     assert [(c["project"], c["key"], c["why"]) for c in g["rested_on_by"]] == \
-        [("wren", "session-end-routine", "optional, so only when it adds")]
-    again = house.cite_fact(project="wren", key="session-end-routine", rests_on_project=HIP,
+        [("alice", "session-end-routine", "optional, so only when it adds")]
+    again = house.cite_fact(project="alice", key="session-end-routine", rests_on_project=HIP,
                             rests_on_key="the-brief-is-optional", why="reworded")
     assert again["note"].startswith("already cited")
-    rests = house.get_fact(project="wren", key="session-end-routine")["rests_on"]
+    rests = house.get_fact(project="alice", key="session-end-routine")["rests_on"]
     assert next(c["why"] for c in rests if c["key"] == "the-brief-is-optional") == "reworded"
     assert "recheck" not in g and "rests_on" not in house.get_fact(key="seren-license")
 
@@ -104,15 +104,15 @@ def test_a_superseded_reason_marks_what_rests_on_it(house):
 def test_still_holds_or_a_rewrite_clears_it(house):
     house.cite_fact(project=HIP, key="the-brief-is-optional", rests_on_project=HIP,
                     rests_on_key="sleep-touches-only-the-aging")
-    house.cite_fact(project="wren", key="session-end-routine", rests_on_project=HIP,
+    house.cite_fact(project="alice", key="session-end-routine", rests_on_project=HIP,
                     rests_on_key="sleep-touches-only-the-aging")
     house.set_fact(project=HIP, key="sleep-touches-only-the-aging", value="Reworded.", why="same point")
     assert house.facts_to_recheck()["count"] == 2
     assert house.still_holds(project=HIP, key="the-brief-is-optional")["cleared"] == 1
     assert not house.still_holds(project=HIP, key="the-brief-is-optional")["ok"], "once"
-    house.set_fact(project="wren", key="session-end-routine", value="Rewritten after looking.", why="checked")
+    house.set_fact(project="alice", key="session-end-routine", value="Rewritten after looking.", why="checked")
     assert house.facts_to_recheck()["count"] == 0
-    assert house.get_fact(project="wren", key="session-end-routine")["rests_on"][0]["key"] == \
+    assert house.get_fact(project="alice", key="session-end-routine")["rests_on"][0]["key"] == \
         "sleep-touches-only-the-aging", "a rewrite keeps what it rests on"
 
 
@@ -131,32 +131,32 @@ def test_citations_follow_a_move_both_ways(house):
     s = house.store
     house.cite_fact(project=HIP, key="the-brief-is-optional", rests_on_project=HIP,
                     rests_on_key="sleep-touches-only-the-aging")
-    house.cite_fact(project="wren", key="session-end-routine", rests_on_project=HIP,
+    house.cite_fact(project="alice", key="session-end-routine", rests_on_project=HIP,
                     rests_on_key="the-brief-is-optional")
     s.move_fact(FactMove(project=HIP, key="the-brief-is-optional", to_project=MEM, to_key="brief-is-optional",
                          why_changed="filed under memory"))
     c = s.citations(MEM, "brief-is-optional")
     assert [(x["project"], x["key"]) for x in c["rests_on"]] == [(HIP, "sleep-touches-only-the-aging")]
-    assert [(x["project"], x["key"]) for x in c["rested_on_by"]] == [("wren", "session-end-routine")]
+    assert [(x["project"], x["key"]) for x in c["rested_on_by"]] == [("alice", "session-end-routine")]
     assert house.facts_to_recheck()["count"] == 0, "a move changes nothing under anyone"
     assert s.citations(HIP, "the-brief-is-optional") == {"rests_on": [], "rested_on_by": [], "recheck": []}
 
 
 def test_the_city(house):
-    house.cite_fact(project="wren", key="session-end-routine", rests_on_project=HIP,
+    house.cite_fact(project="alice", key="session-end-routine", rests_on_project=HIP,
                     rests_on_key="the-brief-is-optional")
     house.set_fact(project=HIP, key="the-brief-is-optional", value="Still optional.", why="reworded")
     house.store.set_fact(FactWrite(project=HIP, key="the-brief-is-optional", value="Optional, really.", why="x"))
     c = house.store.city()
-    assert [t["project"] for t in c["towers"]] == ["*", HIP, "wren"]
+    assert [t["project"] for t in c["towers"]] == ["*", HIP, "alice"]
     hip = next(t for t in c["towers"] if t["project"] == HIP)
     assert [f["key"] for f in hip["floors"]] == ["sleep-touches-only-the-aging", "the-brief-is-optional"], \
         "oldest first: a tower is built from the ground up"
     brief = hip["floors"][1]
     assert (brief["history"], brief["rested_on_by"], brief["value"]) == (2, 1, "Optional, really.")
-    routine = next(t for t in c["towers"] if t["project"] == "wren")["floors"][0]
+    routine = next(t for t in c["towers"] if t["project"] == "alice")["floors"][0]
     assert (routine["rests_on"], routine["recheck"]) == (1, 1)
-    assert c["links"] == [{"project": "wren", "key": "session-end-routine", "on_project": HIP,
+    assert c["links"] == [{"project": "alice", "key": "session-end-routine", "on_project": HIP,
                            "on_key": "the-brief-is-optional", "why": None}]
     assert c["counts"] == {"towers": 3, "floors": 4, "skyways": 1, "recheck": 1}
 

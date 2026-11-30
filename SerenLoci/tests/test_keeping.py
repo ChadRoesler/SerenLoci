@@ -33,12 +33,12 @@ from seren_loci.store import LociStore
 
 def test_a_supersede_keeps_why_it_changed_on_the_old_value(store):
     store.set_fact(FactWrite(key="alice.stores", value="the LocalSystem profile", why="where the services run"))
-    store.set_fact(FactWrite(key="alice.stores", value="the NUC", why="where the services run",
-                             why_changed="moved to the NUC in October"))
+    store.set_fact(FactWrite(key="alice.stores", value="node-b", why="where the services run",
+                             why_changed="moved to node-b in October"))
     new, old = store.get_history("*", "alice.stores")
     assert new.is_live and new.why_changed is None
     assert new.why == "where the services run", "the new why stays about the fact"
-    assert not old.is_live and old.why_changed == "moved to the NUC in October"
+    assert not old.is_live and old.why_changed == "moved to node-b in October"
 
 
 def test_a_supersede_without_a_reason_keeps_none(store):
@@ -154,18 +154,18 @@ def test_a_move_retires_the_old_address_and_carries_the_fact(store):
 
 
 def test_history_follows_a_move_back_and_keeps_where_each_row_was_written(store):
-    store.set_fact(FactWrite(project="seren", key="ports", value="7265", why="desktop"))
-    store.set_fact(FactWrite(project="seren", key="ports", value="7250", why="the NUC", why_changed="moved"))
+    store.set_fact(FactWrite(project="seren", key="ports", value="7420", why="node-a"))
+    store.set_fact(FactWrite(project="seren", key="ports", value="7520", why="node-b", why_changed="moved"))
     _move(store, project="seren", key="ports", to_project="Seren", to_key="alice-ports", why_changed="merge")
-    store.set_fact(FactWrite(project="Seren", key="alice-ports", value="7250-7255", why="the NUC",
+    store.set_fact(FactWrite(project="Seren", key="alice-ports", value="7520-7525", why="node-b",
                              why_changed="the whole band"))
     trail = store.get_history("Seren", "alice-ports")
-    assert [f.value for f in trail] == ["7250-7255", "7250", "7250", "7265"]
+    assert [f.value for f in trail] == ["7520-7525", "7520", "7520", "7420"]
     assert [(f.project, f.key) for f in trail] == [
         ("Seren", "alice-ports"), ("Seren", "alice-ports"), ("seren", "ports"), ("seren", "ports")]
     assert [f.why_changed for f in trail] == [None, "the whole band", "merge", "moved"]
     # the old address's own history is untouched: it ends at the move
-    assert [f.value for f in store.get_history("seren", "ports")] == ["7250", "7265"]
+    assert [f.value for f in store.get_history("seren", "ports")] == ["7520", "7420"]
 
 
 def test_a_key_set_fresh_after_moving_away_keeps_its_own_story(store):

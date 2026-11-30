@@ -22,8 +22,10 @@ async def by_name(request: Request, req: NameSearchRequest = Body(...)) -> NameS
     The twin of an episodic store's lookup by topic tag, so an episode tagged
     with a thing can bring the facts about that thing. See LociStore.by_name."""
     store = request.app.state.store
-    hits = store.by_name(req.names, n_results=req.n_results, exclude_ids=req.exclude_ids, query=req.query)
-    return NameSearchResponse(names=req.names, hits=hits, finder=store.finder_kind)
+    hits = store.by_name(req.names, n_results=req.n_results, exclude_ids=req.exclude_ids, query=req.query,
+                         sets=req.sets, order=req.order, witness_first=req.witness_first, own_share=req.own_share)
+    asked = list(dict.fromkeys(list(req.names) + [n for g in (req.sets or []) for n in g]))
+    return NameSearchResponse(names=asked, hits=hits, finder=store.finder_kind)
 
 
 @router.post("/search")

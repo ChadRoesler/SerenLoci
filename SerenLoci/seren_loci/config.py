@@ -97,9 +97,34 @@ class StorageConfig(BaseModel):
     # earn their keep (orkrail 0.97 against 0.91, mycelium 0.90 against 0.81);
     # where people ask in their own words they get in the way (Vellmarch player
     # voice 0.61 against 0.64, its fat-fact pack 0.39 against 0.52, a persona's
-    # own facts 0.73 against 0.77). So: a knob for a house, full strength by
+    # own facts 0.73 against 0.77). So: a knob per install, full strength by
     # default. Not read by an embedding-free store, which has only the words.
     words_weight: float = 1.0
+    # HOW a match on the words is scored in a hybrid store (29-30 Nov 2026).
+    #   "flat"      the default: FTS5's bm25 with only its length penalty
+    #               taken out (b = 0). The same rarity, the same credit for
+    #               saying a word twice; a long fact is not marked down.
+    #   "bm25"      FTS5's bm25 as it was through 5.8: a fact is marked down
+    #               for being long.
+    #   "coverage"  which of the question's words the fact has, each weighed
+    #               by how rare it is in this store, and nothing else.
+    #               Measured and kept only as a knob: it needs words_weight
+    #               0.5 to win anything and loses on exact identifiers.
+    # Why flat: facts come in families (auth_owner, auth_port, auth_slo,
+    # auth_jwt_leeway), and a fact is meant to be short with a long why. A
+    # question that says "auth" matches every sibling on that one word, bm25
+    # puts the short ones first (a fact whose value is "99.9%" beats one with
+    # a sentence of why), and that order outvotes the vector: on helix-lived
+    # the right fact was the NEAREST of its family by vector and came
+    # seventh. Measured, right fact first, bm25 against flat at full weight:
+    # in-process over 13 sets and 696 questions 458 against 507, nearly all
+    # of it a pack of long facts (33 against 81 of 84) and level elsewhere;
+    # through Probe's Docker harness over 10 sets and 201 fact questions, 4
+    # lost and none gained, all on sets asked by exact identifiers (orkrail,
+    # mycelium), while the Corpus Callosum over it scored better (59
+    # briefings, MRR 0.788 against 0.825). Set "bm25" for a store looked up
+    # mostly by exact names and part numbers.
+    words_mode: str = "flat"
 
 
 class TlsConfig(BaseModel):

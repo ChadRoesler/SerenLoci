@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -944,68 +945,250 @@ class LociStore:
     #  READ - by name: the association door (26 Nov 2026)
     # ──────────────────────────────────────────────────────────────────
     @_serialized
-    def by_name(self, names: list[str], n_results: int = 5,
+    def by_name(self, names: Optional[list[str]] = None, n_results: int = 5,
                 exclude_ids: Optional[list[str]] = None,
-                query: Optional[str] = None) -> list[SearchHit]:
+                query: Optional[str] = None,
+                sets: Optional[list[list[str]]] = None,
+                order: str = "count", witness_first: bool = False,
+                own_share: float = 0.5) -> list[SearchHit]:
         """The live facts filed under any of `names`: the twin of an episodic
-        store's lookup by topic tag. Chad, 25 Nov 2026: "MEMORY HAS TOPIC A
-        PARALLEL TO LOCIS KEYS". A fact's project and key are the names a
-        person gave it; this is the door that lets something else ask by them,
+        store's lookup by topic tag (design note, 25 Nov 2026: a memory's topic
+        tags are the parallel to a fact's keys). A fact's project and key are
+        the names a person gave it; this is the door that lets something else ask by them,
         so an episode tagged with a thing can bring the facts about that thing.
 
         A fact answers to a name when the name IS its project or its key, or
-        when every word of the name is a word of its project or key ('nuc'
-        finds nuc-access; 'seren-kitchen' finds everything filed under that
+        when every word of the name is a word of its project or key ('vpn'
+        finds vpn-access; 'seren-kitchen' finds everything filed under that
         project and any key carrying both words). '*' is true everywhere and
         answers to nothing. Exact words only: no stemming, no spelling
         forgiveness. Not a search: nothing is embedded to decide who is in.
 
-        Ranked by how many of the asked names a fact answers to, a name that IS
-        its project or key counting ahead of one it only has the words of
-        ('seren-kitchen' puts the facts filed under that project before a
-        kitchen fact filed under seren-workbench). Ties: with a question
-        (`query`) and a finder, the fact nearest the question first;
-        otherwise, and after that, the newest. Each hit says which names
-        matched (matched_names) and its score is the share of the asked names
-        it answered, kept below an exact hit's 1.0. exclude_ids leaves out
-        what the caller already holds.
+        THE WITNESS (26 Nov 2026). The two names on a fact are different
+        kinds of thing. The project (the viewer calls it the chamber) is a
+        tag: few of them, each shared by many facts. The key is a title: in
+        one store measured, 606 distinct key words, 434 of them on one fact
+        only. So a word out of a key is only a claim, and it is where the
+        homonyms come in: a memory tagged 'sleep' about someone sleeping
+        brought the facts about the consolidator's sleep cycle. What tells
+        the two apart is context, and the context of a tag is the other
+        tags ON THE SAME MEMORY, so the names may come
+        as `sets`, one set per thing that carried them, and every hit says how
+        it is vouched for (`witness`), the best any one set gives it:
+          key      a name is its whole key, or one set has at least half
+                   (own_share) of its key's own words. A short key is nearly
+                   a name ('vpn' is half of vpn-access); a long one is a
+                   sentence, and one word of the-whole-sleep-cycle-overview-map
+                   is incidental.
+          chamber  a name is its project, or is made only of its project's
+                   words and has at least half of the ones that are the
+                   chamber's OWN (a memory tagged 'kitchen' and a fact filed
+                   under seren-kitchen): the chamber is the tag, and it
+                   stands. A word that many chambers carry ('seren', on two
+                   or more and a quarter of them) is not a chamber's own.
+                   One word of three is not the chamber: the tag 'birds',
+                   about birds in general, is not birds-eye-camera. Half is
+                   a line drawn from one store's names, not a law.
+          pair     one set covers two or more words of its key, though fewer
+                   than half: a second word from the same memory is the
+                   second witness
+          word     one word of a longer key, from a set that names neither its
+                   chamber nor a second word. Still answered, last, and
+                   marked: the caller decides whether anything else vouches
+                   for it (the Corpus Callosum lets it ride only when the fact
+                   also sits near the question).
+        A second word from a DIFFERENT set is no witness: 'sleep' off one
+        memory and 'kitchen' off another say nothing about each other. With
+        no `sets`, the names are one set.
+
+        ORDER, AND WHAT IS ASKED FOR. What changed on 26 Nov 2026 is asked
+        for by the caller and never imposed (29 Nov): measured through Probe
+        it came out level with what shipped, and the witness cost answers on
+        keys shaped like a path (auth_jwt_leeway answers to 'auth' as surely
+        as auth_oncall does, and has one word of three). So:
+          order "count"    most names answered, a name that IS the project or
+                           key ahead of one the fact only has the words of,
+                           then the nearest to the question, then the newest.
+                           What shipped in 5.8.0, and the default.
+          order "rarity"   the matched names weighed by how rare each is here
+                           (`strength`: one that three facts answer to says
+                           more than one that sixty do), times the fact's
+                           nearness to the question when there is a question
+                           and a finder (cosine similarity): specific AND on
+                           the subject. Without a question: the weight, exact
+                           ahead of words, the newest.
+          witness_first    the vouched before a word alone, whatever the order.
+          own_share        how much of a chamber's or a key's own words it
+                           takes to name it. 0.5, the half this was drawn at.
+        Every hit says how it is vouched for and what it weighs, whatever was
+        asked. Each hit says which names matched (matched_names); its score is the
+        share of the asked names it answered, kept below an exact hit's 1.0.
+        exclude_ids leaves out what the caller already holds, though what is
+        held still counts when a name's rarity is taken.
 
         A linear pass over the live facts: this store is small by design, the
         same reasoning as its one lock."""
-        wanted = list(dict.fromkeys(str(n).strip().lower() for n in names if n and str(n).strip()))
+        def clean(ns: Any) -> list[str]:
+            return list(dict.fromkeys(str(n).strip().lower() for n in (ns or ()) if n and str(n).strip()))
+
+        def enough(have: set, own: set) -> bool:
+            """Whether these words NAME the thing whose own words are `own`: at
+            least own_share of them (one at the very least)."""
+            return bool(have) and len(have) >= max(0.0, min(1.0, own_share)) * len(own)
+
+        groups = [g for g in (clean(g) for g in (sets or ())) if g]
+        wanted = clean(list(names or ()) + [n for g in groups for n in g])
         if not wanted:
             return []
+        if not groups:
+            groups = [wanted]
         exclude = set(exclude_ids or ())
-        found: list[tuple[Fact, list[str], int]] = []      # (fact, the names it answers to, how many of them exactly)
+        asked_words = {n: _name_words(n) for n in wanted}
+        found: list[tuple[Fact, list[str], int, str]] = []  # (fact, the names it answers to, how many exactly, its witness)
+        answering: dict[str, int] = {}                     # an asked name -> how many live facts answer to it
         facts = self.list_facts()
+        chambers = {f.project.lower() for f in facts if f.project != FUNDAMENTALS}
+        carried: dict[str, int] = {}                       # a word -> how many chambers have it in their name
+        for c in chambers:
+            for w in _name_words(c):
+                carried[w] = carried.get(w, 0) + 1
+        shared = {w for w, c in carried.items() if c >= 2 and c * 4 >= len(chambers)}
         for f in facts:
-            if f.id in exclude:
-                continue
             project = "" if f.project == FUNDAMENTALS else f.project.lower()
             key = f.key.lower()
-            words = _name_words(key) | _name_words(project)
-            exact = [n for n in wanted if n == key or (project and n == project)]
-            matched = [n for n in wanted if n in exact or (_name_words(n) and _name_words(n) <= words)]
-            if matched:
-                found.append((f, matched, len(exact)))
+            p_words, k_words = _name_words(project), _name_words(key)
+            p_own = (p_words - shared) or p_words          # the words that are this chamber's own
+            k_own = (k_words - shared) or k_words          # and this key's
+            how: dict[str, str] = {}                       # a name this fact answers to -> the way it does
+            for n in wanted:
+                w = asked_words[n]
+                if n == key:
+                    how[n] = "key"
+                elif project and (n == project or (w and w <= p_words and enough(w & p_own, p_own))):
+                    how[n] = "chamber"
+                elif w and w <= (p_words | k_words):
+                    how[n] = "word"
+            if not how:
+                continue
+            for n in how:
+                answering[n] = answering.get(n, 0) + 1
+            if f.id in exclude:
+                continue
+            best = len(_WITNESS)
+            for g in groups:
+                mine = [n for n in g if n in how]
+                if not mine:
+                    continue
+                ways = {how[n] for n in mine}
+                covered = set().union(*(asked_words[n] for n in mine))
+                if "key" in ways or (k_own and enough(covered & k_own, k_own)):
+                    w_ = "key"
+                elif "chamber" in ways:
+                    w_ = "chamber"
+                elif len(covered) >= 2:
+                    w_ = "pair"
+                else:
+                    w_ = "word"
+                best = min(best, _WITNESS.index(w_))
+            exact = sum(1 for n in how if n == key or (project and n == project))
+            found.append((f, [n for n in wanted if n in how], exact, _WITNESS[best]))
         if not found:
             return []
+        # A name counts by how RARE it is here: one that three facts answer to
+        # says more than one that sixty do. The same weighing an episodic
+        # store gives its tags, each store by its own population.
+        weigh = lambda ns: sum(math.log(1.0 + len(facts) / answering[n]) for n in ns)   # noqa: E731
         near: dict[str, float] = {}
         if query and query.strip() and self._finder is not None and hasattr(self._finder, "_vector_search_augmented"):
             try:
                 near = dict(self._finder._vector_search_augmented(query, len(facts)))
-            except Exception:  # noqa: BLE001 - a finder still warming: order by date, as with no question
+            except Exception:  # noqa: BLE001 - a finder still warming: order by weight and date, as with no question
                 near = {}
-        found.sort(key=lambda fm: (-len(fm[1]), -fm[2],
-                                   round(near[fm[0].id], 2) if fm[0].id in near else 9.0,
-                                   -fm[0].created_at))
+
+        def pull(fm: tuple[Fact, list[str], int, str]) -> float:
+            # the weight times the cosine similarity to the question; the finder's
+            # distance is L2 between unit vectors, so the cosine is 1 - d*d/2
+            d = near.get(fm[0].id)
+            return 0.0 if d is None else round(weigh(fm[1]), 1) * round(max(0.0, 1.0 - d * d / 2.0), 2)
+
+        if order == "rarity":
+            ranked = lambda fm: (-pull(fm), -round(weigh(fm[1]), 1), -fm[2], -fm[0].created_at)   # noqa: E731
+        else:       # "count", as shipped in 5.8.0: most names answered, exact ahead of words, nearest, newest
+            ranked = lambda fm: (-len(fm[1]), -fm[2],                                           # noqa: E731
+                                 round(near[fm[0].id], 2) if fm[0].id in near else 9.0, -fm[0].created_at)
+        found.sort(key=(lambda fm: (fm[3] == "word",) + ranked(fm)) if witness_first else ranked)
         out: list[SearchHit] = []
-        for f, matched, _exact in found[:max(1, n_results)]:
+        for f, matched, _exact, witness in found[:max(1, n_results)]:
             hit = _hit(f, score=round(min(len(matched) / len(wanted), _MAX_NONEXACT), 6), kind="name",
                        raw_distance=near.get(f.id))
             hit.matched_names = matched
+            hit.strength = round(weigh(matched), 3)
+            hit.witness = witness
             out.append(hit)
         return out
+
+    def _word_score(self, query: str, scopes: list[str], mode: str):
+        """For storage.words_mode "flat" (the default since 30 Nov 2026) and
+        "coverage" (a knob): a function from a fact that matched on the words to what the
+        words lane should say of it, in place of FTS5's bm25.
+
+        The question is read the way _fts_query hands it to FTS5: one PHRASE
+        per word of the question ('dakka-jet-0' is the three tokens dakka,
+        jet, 0 side by side, and it is the phrase that is rare, not the 0), the
+        filler words left out of a long question. Each phrase is weighed by
+        how many live facts in scope have it.
+
+          "flat"      bm25 with its length penalty taken out and nothing else
+                      (b = 0): the same rarity, the same saturation when a
+                      fact says the phrase more than once. Returns a
+                      relevance on bm25's own scale.
+          "coverage"  the share of the question's phrases the fact has, by
+                      rarity (log(1 + N/df)): no length, no repeats. Returns
+                      0..1.
+
+        Why either: bm25 marks a fact down for being long, so among siblings
+        that match a question on one shared word (auth_slo, auth_port,
+        auth_jwt_leeway on "auth") the short ones come first whatever the
+        vector says, and a fact with a real why loses to one without."""
+        raw = [t for t in (_POSSESSIVE.sub("", t.replace('"', "")) for t in query.split()) if t.strip()]
+        words = raw if len(raw) <= 3 else ([t for t in raw if t.lower() not in _FTS_STOPWORDS] or raw)
+        phrases = list(dict.fromkeys(tuple(_word_tokens(t)) for t in words))
+        phrases = [p for p in phrases if p]
+        marks = ",".join("?" for _ in scopes)
+        n = self._conn.execute(
+            f"SELECT count(*) FROM facts WHERE superseded_at IS NULL AND project IN ({marks})", scopes).fetchone()[0]
+        df: dict[tuple, int] = {}
+        for p in phrases:
+            try:
+                df[p] = self._conn.execute(
+                    f"SELECT count(*) FROM facts_fts JOIN facts f ON f.rowid = facts_fts.rowid "
+                    f"WHERE facts_fts MATCH ? AND f.superseded_at IS NULL AND f.project IN ({marks})",
+                    ('"' + " ".join(p) + '"', *scopes)).fetchone()[0]
+            except sqlite3.OperationalError:
+                df[p] = 0
+        had = [p for p in phrases if df[p]]
+
+        def counts(f: Fact) -> dict[tuple, int]:
+            cols = [_word_tokens(x) for x in (f.project, f.key, f.value, f.why) if x]
+            return {p: sum(sum(1 for i in range(len(c) - len(p) + 1) if tuple(c[i:i + len(p)]) == p) for c in cols)
+                    for p in had}
+
+        if mode == "flat":
+            k1 = 1.2                                              # FTS5's own
+            idf = {p: max(math.log((n - df[p] + 0.5) / (df[p] + 0.5)), 1e-6) for p in had}
+
+            def flat(f: Fact) -> float:
+                return sum(idf[p] * tf * (k1 + 1.0) / (tf + k1) for p, tf in counts(f).items() if tf)
+            return flat
+
+        weight = {p: math.log(1.0 + n / df[p]) for p in had}
+        total = sum(weight.values())
+
+        def cover(f: Fact) -> float:
+            if not total:
+                return 0.0
+            return sum(weight[p] for p, tf in counts(f).items() if tf) / total
+        return cover
 
     # ──────────────────────────────────────────────────────────────────
     #  READ - rungs 2 & 3: discovery (search)
@@ -1059,6 +1242,8 @@ class LociStore:
             # a store whose nearest fact is genuinely far from the query report a
             # WEAK hit - which is the whole point. (raw_distance, long null on
             # this path, now carries the real vector distance too.)
+            words_mode = getattr(self._config.storage, "words_mode", "flat")
+            rescore = self._word_score(query, scopes, words_mode) if words_mode in ("flat", "coverage") else None
             for fid, _rrf, distance, bm25_rel in self._finder.search(
                     query, n_results * 2, scopes,
                     include_superseded=include_superseded):
@@ -1069,7 +1254,12 @@ class LociStore:
                     continue
                 if f.id in hits:
                     continue  # exact already claimed it
-                score = _hybrid_score(distance, bm25_rel, self._config.storage.words_weight)
+                if rescore is None or bm25_rel is None:
+                    score = _hybrid_score(distance, bm25_rel, self._config.storage.words_weight)
+                elif words_mode == "flat":
+                    score = _hybrid_score(distance, rescore(f), self._config.storage.words_weight)
+                else:
+                    score = _hybrid_score(distance, bm25_rel, self._config.storage.words_weight, cover=rescore(f))
                 hits[f.id] = _hit(f, score=round(score, 6), kind="hybrid",
                                   raw_distance=distance)
         else:
@@ -1212,7 +1402,7 @@ _NAME_WORD = re.compile(r"[a-z0-9]+")
 
 def _name_words(text: Optional[str]) -> set[str]:
     """The words of a project, a key or a name asked for (by_name): lowercased
-    runs of letters and digits, three characters or more ('nuc' is a name;
+    runs of letters and digits, three characters or more ('vpn' is a name;
     'of' is not)."""
     return {w for w in _NAME_WORD.findall(str(text or "").lower()) if len(w) >= 3}
 
@@ -1264,9 +1454,9 @@ def _finder_texts(project: str, key: str, value: str, why: Optional[str]) -> lis
     texts = ["  ".join(head + [value] + ([why] if why else []))]
     if why and why.strip():
         texts.append("  ".join(head + [why]))
-        # lane 2 (25 Nov 2026): the fact by itself. Chad: "facts are short, the
-        # why can be long. the why matters nearly as much as the fact does."
-        # With only the two lanes above, a short fact with a long why had no
+        # lane 2 (design note, 25 Nov 2026): the fact by itself. A fact is
+        # short and its why can be long, and the why matters nearly as much as
+        # the fact does. With only the two lanes above, a short fact with a long why had no
         # vector of its own: both were mostly why. A fact with no why needs no
         # third lane; lane 0 already is the fact.
         texts.append("  ".join(head + [value]))
@@ -1288,6 +1478,8 @@ _RECIPE = "project:whole+why+fact/2026-11-25"
 # something close" - which is what let 22 stores tie at the top and made most of
 # them structurally unreachable.
 _MAX_NONEXACT = 0.99
+# how a fact answering by name is vouched for, strongest first (by_name)
+_WITNESS = ("key", "chamber", "pair", "word")
 
 
 def _vector_score(distance: float) -> float:
@@ -1309,7 +1501,8 @@ def _vector_score(distance: float) -> float:
     return max(0.0, min(1.0, 1.0 - distance * distance / 2.0))
 
 
-def _hybrid_score(distance: Optional[float], bm25_rel: Optional[float], words: float = 1.0) -> float:
+def _hybrid_score(distance: Optional[float], bm25_rel: Optional[float], words: float = 1.0,
+                  cover: Optional[float] = None) -> float:
     """Absolute relevance for a hybrid hit, on the store's 0..1 contract axis.
 
     Deliberately NOT the RRF value. RRF is a RANK fusion: a doc at rank 0 in both
@@ -1334,7 +1527,9 @@ def _hybrid_score(distance: Optional[float], bm25_rel: Optional[float], words: f
     if distance is not None:
         lane_scores.append(_vector_score(distance))
     if bm25_rel is not None:
-        base = bm25_rel / (1.0 + bm25_rel)
+        # `cover` (storage.words_mode "coverage") is the words lane read another
+        # way: the share of the question's words this fact has, by rarity, 0..1
+        base = bm25_rel / (1.0 + bm25_rel) if cover is None else max(0.0, min(1.0, cover))
         lane_scores.append(0.05 + 0.95 * max(0.0, min(1.0, words)) * base)
     if not lane_scores:
         # No lane fired (shouldn't happen for a hybrid candidate) - never emit a
@@ -1363,6 +1558,15 @@ _FTS_STOPWORDS = frozenset({
     "this", "to", "was", "were", "what", "when", "where", "which", "who", "whom",
     "whose", "why", "will", "with", "would",
 })
+
+
+# A text as the words FTS5's unicode61 tokenizer would index it by: runs of letters
+# and digits, lowercased (an underscore, a dot and a hyphen all split a word).
+_WORD_TOKEN = re.compile(r"[^\W_]+")
+
+
+def _word_tokens(text: str) -> list[str]:
+    return _WORD_TOKEN.findall(str(text or "").lower())
 
 
 # A possessive on the end of a query word: 's / 's, or a bare apostrophe (see

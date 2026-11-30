@@ -206,6 +206,8 @@ class SearchHit(BaseModel):
     # On a /by_name hit (match_kind "name"): which of the asked names this fact
     # answered to. None on every other kind of hit.
     matched_names: Optional[list[str]] = None
+    strength: Optional[float] = None          # /by_name only: the matched names weighed by how rare each is here
+    witness: Optional[str] = None             # /by_name only: key | chamber | pair | word (a word alone is unvouched)
 
 
 class SearchResponse(BaseModel):
@@ -217,12 +219,24 @@ class SearchResponse(BaseModel):
 
 class NameSearchRequest(BaseModel):
     """/by_name: the facts filed under any of these names (store.by_name)."""
-    names: list[str] = Field(..., description="Names to match (any-of): a project, a key, or words of either.")
+    names: list[str] = Field(default_factory=list,
+                             description="Names to match (any-of): a project, a key, or words of either.")
+    # The same names as they came, one set per thing that carried them (a memory's
+    # tags). A word out of a key needs a second witness from the SAME set; with no
+    # sets the names are one set. Names given both ways are simply all asked.
+    sets: Optional[list[list[str]]] = None
+    # How what answers is ranked: "count" (most names answered, exact first, then
+    # nearest: what shipped) or "rarity" (the names weighed by how rare each is,
+    # times nearness). witness_first sorts a word alone behind everything vouched
+    # for. own_share is how much of a chamber's or key's own words names it.
+    order: str = "count"
+    witness_first: bool = False
+    own_share: float = 0.5
     n_results: int = Field(default=5, ge=1, le=50)
     # Fact ids to leave out: what the caller already holds, so only NEW facts come back.
     exclude_ids: list[str] = Field(default_factory=list)
     # The question being asked, when there is one. The names still decide who is
-    # in; among facts answering to equally many, the nearest to the question leads.
+    # in; the order is their weight times the fact's nearness to the question.
     query: Optional[str] = None
 
 

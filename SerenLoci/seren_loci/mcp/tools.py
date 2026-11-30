@@ -112,7 +112,7 @@ class LociToolImpl:
         and keep it about the fact.
 
         `why_changed`: when this replaces a live value, why it changed ("moved
-        to the NUC", "the first reading was wrong"). It is kept on the old
+        to node-b", "the first reading was wrong"). It is kept on the old
         value in history, so the new why stays about the fact; fact_history
         shows it.
 
