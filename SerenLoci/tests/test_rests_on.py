@@ -148,7 +148,7 @@ def test_the_city(house):
     house.set_fact(project=HIP, key="the-brief-is-optional", value="Still optional.", why="reworded")
     house.store.set_fact(FactWrite(project=HIP, key="the-brief-is-optional", value="Optional, really.", why="x"))
     c = house.store.city()
-    assert [t["project"] for t in c["towers"]] == ["*", HIP, "alice"]
+    assert [t["project"] for t in c["towers"]] == ["*", "alice", HIP], "the fundamentals, then by name"
     hip = next(t for t in c["towers"] if t["project"] == HIP)
     assert [f["key"] for f in hip["floors"]] == ["sleep-touches-only-the-aging", "the-brief-is-optional"], \
         "oldest first: a tower is built from the ground up"

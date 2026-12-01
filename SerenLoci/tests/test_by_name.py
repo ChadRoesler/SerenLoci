@@ -21,6 +21,7 @@ bring the facts about that thing. Pinned here:
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 import time
@@ -28,6 +29,13 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from seren_loci.models.schemas import FactWrite  # noqa: E402
+
+import pytest  # noqa: E402
+
+# Nearness needs the vector lane; without sqlite_vec a hybrid store falls back to
+# the words alone, and there is no distance to order by.
+needs_vec = pytest.mark.skipif(importlib.util.find_spec("sqlite_vec") is None,
+                               reason="sqlite_vec not installed: no vector lane")
 
 
 def _set(store, key, value="v", project="*", why=None):
@@ -81,6 +89,7 @@ def test_only_live_facts_answer(store):
     assert [h.value for h in hits] == ["new"] and hits[0].live is True
 
 
+@needs_vec
 def test_with_a_question_a_tie_goes_to_the_nearest_fact(hybrid_store):
     s = hybrid_store
     _set(s, "vpn-access", value="reached as alice")             # no why: its whole text is "vpn-access  reached as alice"
@@ -165,6 +174,7 @@ def test_the_vouched_come_before_a_word_alone_however_rare(store):
     assert hits[-1].id == alone and hits[-1].strength > hits[0].strength, "the rarer name, and still last: nothing vouches for it"
 
 
+@needs_vec
 def test_with_a_question_nearness_can_overrule_the_rarer_name(hybrid_store):
     # Rarity ahead of nearness was no better than a bare count. The weight is multiplied
     # by the fact's nearness to the question, so the big chamber's fact that IS the thing
