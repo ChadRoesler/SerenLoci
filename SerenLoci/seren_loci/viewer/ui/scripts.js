@@ -582,6 +582,22 @@ function skyLabel(text, hue) {
     return s;
 }
 
+// one soft white blob, tinted per beacon by its material colour
+let SKY_GLOW = null;
+function skyGlowTex() {
+    if (SKY_GLOW) return SKY_GLOW;
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const x = c.getContext("2d"), grd = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grd.addColorStop(0, "rgba(255,255,255,1)");
+    grd.addColorStop(0.18, "rgba(255,255,255,0.75)");
+    grd.addColorStop(0.45, "rgba(255,255,255,0.22)");
+    grd.addColorStop(1, "rgba(255,255,255,0)");
+    x.fillStyle = grd; x.fillRect(0, 0, 64, 64);
+    SKY_GLOW = new THREE.CanvasTexture(c);
+    return SKY_GLOW;
+}
+
 function skyBuild() {
     const wrap = document.getElementById("sky-canvas");
     const r = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -661,11 +677,16 @@ function skyCity(data) {
         mast.position.set(cx, top + 4.5, cz);
         city.add(mast);
         const warn = tw.floors.some(f => f.recheck);
-        const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.1, 10, 8),
-                                      new THREE.MeshBasicMaterial({ color: warn ? 0xffb347 : 0xff3b3b }));
-        beacon.position.set(cx, top + 9.5, cz);
-        city.add(beacon);
-        SKY.beacons.push({ mesh: beacon, phase: Math.random() * 6, warn });
+        // a soft lamp, not a hard red ball (1 Dec 2026: "more glowy, semi
+        // transparent", then "shrink or remove the red balls"): the halo
+        // alone, its own bright centre is the bulb
+        const tint = warn ? 0xffb347 : 0xff3b3b;
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: skyGlowTex(), color: tint, transparent: true,
+            opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }));
+        halo.scale.set(7, 7, 1);
+        halo.position.set(cx, top + 9.5, cz);
+        city.add(halo);
+        SKY.beacons.push({ halo, phase: Math.random() * 6, warn });
         const label = skyLabel(tw.project === "*" ? "* fundamentals" : tw.project, hue);
         label.position.set(cx, top + 17, cz);
         city.add(label);
@@ -688,12 +709,35 @@ function skyWays(links, city) {
     const glass = () => new THREE.MeshStandardMaterial({ color: 0x1c2232, emissive: 0xffcf7a, emissiveIntensity: 0.45,
                                                          roughness: 0.3, metalness: 0.4, transparent: true, opacity: 0.7 });
     const walkerGeo = new THREE.SphereGeometry(0.45, 8, 6);
-    for (const lk of links) {
-        const a = SKY.byAddr.get(skyAddr(lk.project, lk.key)), b = SKY.byAddr.get(skyAddr(lk.on_project, lk.on_key));
-        if (!a || !b) continue;
+    const placed = [];   // every segment laid so far, for the next way to keep clear of
+    // the same tower's own bridges first, so the street ways route round them
+    const pairs = links.map(lk => [lk, SKY.byAddr.get(skyAddr(lk.project, lk.key)),
+                                   SKY.byAddr.get(skyAddr(lk.on_project, lk.on_key))])
+        .filter(([, a, b]) => a && b)
+        .sort((x, y) => (x[1].project === x[2].project ? 0 : 1) - (y[1].project === y[2].project ? 0 : 1));
+    for (const [lk, a, b] of pairs) {
         let curve, mesh;
         const mat = glass();
-        if (a.project === b.project) {
+        if (a.project !== b.project) {
+            // other towers: down the streets, never across a block (1 Dec 2026,
+            // Chad's blue line round the tower in the way: "a skyway should not
+            // intersect a building nor should it collide with another sky way")
+            const pts = skyRoute(a, b, placed);
+            skyLay(pts, placed);
+            curve = new THREE.CurvePath();
+            mesh = new THREE.Group();
+            for (let i = 1; i < pts.length; i++) {
+                const p0 = pts[i - 1], p1 = pts[i], len = p0.distanceTo(p1);
+                if (len < 0.01) continue;
+                curve.add(new THREE.LineCurve3(p0, p1));
+                // a hair longer than the step, to close the outside of a bend
+                // without the glass doubling up where pieces overlap
+                const seg = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.05, len + 0.25), mat);
+                seg.position.copy(p0).add(p1).multiplyScalar(0.5);
+                seg.lookAt(p1);
+                mesh.add(seg);
+            }
+        } else {
             // the same tower: a bridge on the outside, from one floor to the other
             const out = Math.max(a.w, b.w) / 2 + 3 + (SKY.ways.filter(w => w.a.project === a.project).length % 4) * 1.6;
             const ang = (a.level * 0.9) % (Math.PI * 2);
@@ -703,15 +747,7 @@ function skyWays(links, city) {
             const p1 = new THREE.Vector3(a.x + ox * out * 1.6, (a.y + b.y) / 2, a.z + oz * out * 1.6);
             curve = new THREE.QuadraticBezierCurve3(p0, p1, p2);
             mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.5, 6, false), mat);
-        } else {
-            const d = new THREE.Vector3(b.x - a.x, 0, b.z - a.z).normalize();
-            const p0 = new THREE.Vector3(a.x + d.x * a.w / 2, a.y, a.z + d.z * a.w / 2);
-            const p1 = new THREE.Vector3(b.x - d.x * b.w / 2, b.y, b.z - d.z * b.w / 2);
-            curve = new THREE.LineCurve3(p0, p1);
-            const len = p0.distanceTo(p1);
-            mesh = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.05, len), mat);
-            mesh.position.copy(p0).add(p1).multiplyScalar(0.5);
-            mesh.lookAt(p1);
+            skyLay(curve.getPoints(14), placed);
         }
         city.add(mesh);
         const way = { a, b, curve, mesh, mat, len: curve.getLength(), why: lk.why };
@@ -723,6 +759,151 @@ function skyWays(links, city) {
             SKY.walkers.push({ mesh: w, way, t: i / 2 + Math.random() * 0.2 });
         }
     }
+}
+
+// Skyway routing. Towers stand at block centres and no floor is wider than 30
+// (skyWidth), so the lines halfway between blocks are always clear air: the
+// streets. A way leaves its floor flat to the nearest street, runs the streets
+// (climbing or dropping only there, where no floor can be in the way) and turns
+// in flat to its floor. Each street run keeps to a lane; the lanes and the
+// routes are tried in turn until one clears every way already laid.
+// Corners are rounded (1 Dec 2026, "round the corners a bit"): a bend cuts
+// inside its corner by at most SKY_ROUND, so the outermost lane stays that
+// much further from the towers (33 - 11.4 - 4 = 17.6, clear of a 15 floor).
+const SKY_STREET = SKY_BLOCK / 2, SKY_MAXHALF = 15, SKY_CLEAR = 1.8, SKY_ROUND = 4;
+const SKY_LANES = [0, 1.9, -1.9, 3.8, -3.8, 5.7, -5.7, 7.6, -7.6, 9.5, -9.5, 11.4, -11.4];
+
+function skyRoute(a, b, placed) {
+    // shortest first, an outer lane costing a little extra; the way round
+    // the far side of a block only when the near ones are all taken
+    const cands = [];
+    for (const o of SKY_LANES) for (const axis of ["x", "z"])
+        for (const r of skyRoutesAlong(axis, a, b, o)) cands.push({ sharp: r.pts, cost: skyPathLen(r.pts) + Math.abs(o) * 3 + (r.far ? 400 : 0) });
+    cands.sort((p, q) => p.cost - q.cost);
+    // rounded only when tried: most ways take one of the first few
+    for (const c of cands) { c.pts = skyRound(c.sharp); if ((c.room = skyClear(c.pts, placed)) >= SKY_CLEAR) return c.pts; }
+    // a city too crowded to keep every way apart: the roomiest of them
+    return cands.reduce((x, y) => (y.room > x.room ? y : x)).pts;
+}
+
+// the routes that leave along one axis ("x": east or west first)
+function skyRoutesAlong(axis, a, b, o) {
+    const U = f => axis === "x" ? f.x : f.z, W = f => axis === "x" ? f.z : f.x;
+    const P = (u, y, v) => axis === "x" ? new THREE.Vector3(u, y, v) : new THREE.Vector3(v, y, u);
+    const lim = (v, f) => Math.max(-(f.w / 2 - 0.9), Math.min(f.w / 2 - 0.9, v));
+    const H = SKY_STREET, du = Math.round(U(b) - U(a)), dv = Math.round(W(b) - W(a));
+    const su = Math.sign(du), sv = Math.sign(dv), out = [];
+    // next door in a row: straight over the one street between them
+    if (dv === 0 && Math.abs(du) === SKY_BLOCK) {
+        const ol = Math.max(-(Math.min(a.w, b.w) / 2 - 0.9), Math.min(Math.min(a.w, b.w) / 2 - 0.9, o));
+        // the ramp starts a bend's width past the widest floor, so the
+        // rounding of its ends can't dip into a neighbour floor
+        const clear = SKY_MAXHALF + 0.6 + SKY_ROUND;
+        out.push({ far: false, pts: [P(U(a) + su * a.w / 2, a.y, W(a) + ol), P(U(a) + su * clear, a.y, W(a) + ol),
+                  P(U(b) - su * clear, b.y, W(b) + ol), P(U(b) - su * b.w / 2, b.y, W(b) + ol)] });
+    }
+    // out to the street on one side, along it, along a cross street, in to b
+    for (const s1 of [1, -1]) {
+        for (const s2 of [1, -1]) {
+            const far = (su && s1 !== su) || (sv && s2 !== sv);
+            const u1 = U(a) + s1 * H + o, v2 = W(b) - s2 * H + o;
+            const oa = lim(o, a), ob = lim(o, b);
+            const p1 = P(u1, a.y, W(a) + oa), p3 = P(U(b) + ob, b.y, v2);
+            const p2 = P(u1, 0, v2);
+            const l1 = Math.abs(v2 - (W(a) + oa)), l2 = Math.abs(U(b) + ob - u1);
+            p2.y = a.y + (b.y - a.y) * (l1 + l2 > 0 ? l1 / (l1 + l2) : 0.5);
+            out.push({ far, pts: [P(U(a) + s1 * a.w / 2, a.y, W(a) + oa), p1, p2, p3, P(U(b) + ob, b.y, W(b) - s2 * b.w / 2)] });
+        }
+    }
+    return out;
+}
+
+// each inner corner becomes a short curve: from a point up to SKY_ROUND
+// before it to one as far after, bent round the corner, in a few straight steps
+function skyRound(pts, n = 6) {
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length - 1; i++) {
+        const p = pts[i], a = pts[i - 1], b = pts[i + 1];
+        const la = p.distanceTo(a), lb = p.distanceTo(b);
+        const ra = Math.min(SKY_ROUND, la / 2), rb = Math.min(SKY_ROUND, lb / 2);
+        if (ra < 0.05 || rb < 0.05) { out.push(p); continue; }
+        const bend = new THREE.QuadraticBezierCurve3(p.clone().lerp(a, ra / la), p, p.clone().lerp(b, rb / lb));
+        for (let k = 0; k <= n; k++) out.push(bend.getPoint(k / n));
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
+}
+
+function skyPathLen(pts) {
+    let n = 0;
+    for (let i = 1; i < pts.length; i++) n += pts[i - 1].distanceTo(pts[i]);
+    return n;
+}
+
+// the laid segments, filed on a ground grid so a check only meets its neighbours
+const SKY_CELL = 12;
+function skyCellsOf(s, pad, each) {
+    const x0 = Math.floor((s.lo[0] - pad) / SKY_CELL), x1 = Math.floor((s.hi[0] + pad) / SKY_CELL);
+    const z0 = Math.floor((s.lo[2] - pad) / SKY_CELL), z1 = Math.floor((s.hi[2] + pad) / SKY_CELL);
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) each(x + "," + z);
+}
+
+function skyLay(pts, placed) {
+    const grid = placed.grid || (placed.grid = new Map());
+    for (let i = 1; i < pts.length; i++) {
+        const s = skySeg(pts[i - 1], pts[i]);
+        placed.push(s);
+        skyCellsOf(s, 0, k => { const c = grid.get(k); c ? c.push(s) : grid.set(k, [s]); });
+    }
+}
+
+function skySeg(p, q) {
+    return { p, q, seen: 0, lo: [Math.min(p.x, q.x), Math.min(p.y, q.y), Math.min(p.z, q.z)],
+             hi: [Math.max(p.x, q.x), Math.max(p.y, q.y), Math.max(p.z, q.z)] };
+}
+
+// how close a path comes to anything laid: SKY_CLEAR or more is clear
+let SKY_STAMP = 0;
+function skyClear(pts, placed) {
+    let room = SKY_CLEAR;
+    const grid = placed.grid;
+    if (!grid) return room;
+    for (let i = 1; i < pts.length; i++) {
+        const s = skySeg(pts[i - 1], pts[i]), stamp = ++SKY_STAMP;
+        skyCellsOf(s, SKY_CLEAR, k => {
+            for (const t of grid.get(k) || []) {
+                if (t.seen === stamp) continue;
+                t.seen = stamp;
+                if (s.lo[0] > t.hi[0] + room || t.lo[0] > s.hi[0] + room ||
+                    s.lo[1] > t.hi[1] + room || t.lo[1] > s.hi[1] + room ||
+                    s.lo[2] > t.hi[2] + room || t.lo[2] > s.hi[2] + room) continue;
+                room = Math.min(room, skySegDist(s.p, s.q, t.p, t.q));
+            }
+        });
+    }
+    return room;
+}
+
+// the closest two segments come (Ericson, Real-Time Collision Detection 5.1.9)
+function skySegDist(p1, q1, p2, q2) {
+    const cl = v => Math.max(0, Math.min(1, v));
+    const d1 = q1.clone().sub(p1), d2 = q2.clone().sub(p2), r = p1.clone().sub(p2);
+    const a = d1.dot(d1), e = d2.dot(d2), f = d2.dot(r);
+    let s = 0, t = 0;
+    if (a < 1e-9 && e < 1e-9) return r.length();
+    if (a < 1e-9) t = cl(f / e);
+    else {
+        const c = d1.dot(r);
+        if (e < 1e-9) s = cl(-c / a);
+        else {
+            const bb = d1.dot(d2), den = a * e - bb * bb;
+            s = den > 1e-9 ? cl((bb * f - c * e) / den) : 0;
+            t = (bb * s + f) / e;
+            if (t < 0) { t = 0; s = cl(-c / a); }
+            else if (t > 1) { t = 1; s = cl((bb - c) / a); }
+        }
+    }
+    return p1.clone().addScaledVector(d1, s).distanceTo(p2.clone().addScaledVector(d2, t));
 }
 
 function skySnow(city, size, h) {
@@ -986,7 +1167,13 @@ function skyTick(now) {
         w.t = (w.t + dt * 9 / Math.max(10, w.way.len)) % 1;
         w.mesh.position.copy(w.way.curve.getPoint(w.t));
     }
-    for (const b of SKY.beacons) b.mesh.visible = Math.sin(SKY.t * (b.warn ? 5 : 2.2) + b.phase) > -0.2;
+    for (const b of SKY.beacons) {
+        // breathe, don't blink: never fully dark, eased up and down
+        const s = 0.5 + 0.5 * Math.sin(SKY.t * (b.warn ? 5 : 2.2) + b.phase), e = s * s * (3 - 2 * s);
+        b.halo.material.opacity = 0.2 + 0.7 * e;
+        const k = 6 + 2 * e;
+        b.halo.scale.set(k, k, 1);
+    }
     const pulse = 0.75 + 0.45 * Math.sin(SKY.t * 3);
     if (!SKY.near && !SKY.lit) for (const f of SKY.floors) if (f.recheck) f.side.emissiveIntensity = 1.2 * pulse + 0.4;
     if (SKY.snow && SKY.snowOn) {
