@@ -53,8 +53,10 @@ The new value's why stays about the fact, and `fact_history` reads like a log.
 The store tells; whoever lives in it decides.
 
 - **Write notes.** `POST /fact` and `set_fact` answer with `notes`: no why, a
-  `why_changed` with nothing to replace, a part of the fact running past the
-  embedder's window (counted by its own tokenizer), a project name that reads
+  `why_changed` with nothing to replace, a fact that runs long (past
+  `storage.fact_max_tokens`, 64 by default; 0 turns it off), a part of the
+  fact running past the embedder's window (counted by its own tokenizer, or
+  estimated at about 1.3 tokens a word and said to be), a project name that reads
   as one the store already has (`seren` and `Seren`, `SerenMemory` and
   `seren-memory`). Notes, never refusals: the fact is set either way. There is
   no registry of names - a Loci holds anything, under names of its
@@ -270,6 +272,7 @@ facts that share wording across projects.
 | `tests/test_keeping.py` | 28 tests - `why_changed` on supersede, forget and search hits; the column arriving on an old store; write notes (no why, a reason with nothing to replace, folding project names); `move_fact` (history follows, refusals, scopes stay strict, figures travel); the routes and MCP tools |
 | `tests/test_project_in_text.py` | 5 tests - an unscoped question naming a project finds that project's fact; scoped search unchanged; a moved fact is found under its new project; an FTS table from before the project column is rebuilt once on boot, history included |
 | `tests/test_why_lane.py` | 11 tests - a word only the why holds finds its fact behind a long value; every lane moves with the fact; one hit per fact; a one-lane index rebuilds on boot; window notes (gated on `sqlite_vec`) |
+| `tests/test_fact_shape.py` | 8 tests - a long fact is noted and a short one is not; `fact_max_tokens` moves the line; counted in the embedder's own tokens, estimated (and said to be) on the floor or without a tokenizer; a why past the window noted with its count; the route and the tool carry the notes |
 
 Run with pytest (sqlite-vec-gated tests need the `[vector]` install or a
 PYTHONPATH into the vector venv's site-packages):

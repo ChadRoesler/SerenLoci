@@ -125,6 +125,7 @@ class LociToolImpl:
         and why; the fact is set either way.
 
         `notes` in the answer is what the store saw in the write: no why, a
+        fact that runs long (keep the claim, move the rest into the why), a
         part past the finder's window, a project name that reads as one you
         already have. Never a refusal; yours to act on or not.
         """

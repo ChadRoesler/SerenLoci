@@ -550,9 +550,29 @@ class LociStore:
                 notes.append(f"{n} fact{'' if n == 1 else 's'} rest{'s' if n == 1 else ''} on this one and "
                              f"{'is' if n == 1 else 'are'} marked to recheck: facts_to_recheck lists them, "
                              "and still_holds clears one that does.")
+        notes += self._length_notes(w.value)
         if self._finder is not None:
             notes += self._finder.window_notes(w.project, w.key, w.value, w.why)
         return notes
+
+    def _length_notes(self, value: str) -> list[str]:
+        """A fact that runs long: the claim and its reasons written as one.
+        Counted with the embedder's tokenizer when there is one; on the floor,
+        or when the tokenizer cannot be reached, estimated and said to be."""
+        cap = self._config.storage.fact_max_tokens
+        if not cap or cap <= 0 or not value:
+            return []
+        n = self._finder.count_tokens(value, special=False) if self._finder is not None else None
+        how = ""
+        if n is None:
+            n = _estimate_tokens(value)
+            how = (" (estimated: this store has no embedder to count with)" if self._finder is None
+                   else " (estimated: the embedder's tokenizer was not reachable)")
+        if n <= cap:
+            return []
+        return [f"the fact runs {'about ' if how else ''}{n} tokens{how}, past this store's {cap}. A fact is one "
+                "short claim and its why can be long: keep the claim here and move the rest into the why, or "
+                "split it into one fact per claim."]
 
     def _fold_notes(self, project: str) -> list[str]:
         """A project name that reads as one this store already has, once case
@@ -1423,6 +1443,16 @@ def _hit(f: Fact, score: float, kind: str,
 _EXACT_HISTORY = 0.9
 
 
+# A word-piece tokenizer (MiniLM's, BERT's) cuts English prose and identifiers
+# into about 1.3 pieces a whitespace word. Used only when there is no
+# tokenizer to ask, and every count made with it says so.
+_EST_TOKENS_PER_WORD = 1.3
+
+
+def _estimate_tokens(text: str) -> int:
+    return math.ceil(len(text.split()) * _EST_TOKENS_PER_WORD)
+
+
 def _finder_texts(project: str, key: str, value: str, why: Optional[str]) -> list[str]:
     """The texts the embedder sees for a fact, one per LANE, each its own
     vector, the nearer one answering for the fact:
@@ -1948,31 +1978,50 @@ class _VectorFinder:
         for lane in range(_LANES):
             self._conn.execute("DELETE FROM facts_vec WHERE vec_rowid=?", (rowid * _LANES + lane,))
 
-    def window_notes(self, project: str, key: str, value: str, why: Optional[str]) -> list[str]:
-        """Which part of a fact runs past the embedder's window, said in
-        tokens of the embedder's own tokenizer. The value part (its address +
-        value) past the window means words no vector holds; the why has its
-        own lane, so a long why only matters when that lane itself runs past.
-        Silent for an embedder that names no window or tokenizer (a stub), and
-        never a reason to fail a write."""
-        limit = getattr(self._model, "max_seq_length", None)
+    def count_tokens(self, text: str, special: bool = True) -> Optional[int]:
+        """`text` in the embedder's own tokens (with the special tokens it
+        adds when `special`), or None when it has no tokenizer to ask or the
+        tokenizer fails: the caller estimates then, and says so."""
         tok = getattr(self._model, "tokenizer", None)
-        if not limit or tok is None:
+        if tok is None:
+            return None
+        try:
+            return len(tok(text, add_special_tokens=special, truncation=False, verbose=False)["input_ids"])
+        except Exception:  # noqa: BLE001 - a note is never worth a failed write
+            return None
+
+    def window_notes(self, project: str, key: str, value: str, why: Optional[str]) -> list[str]:
+        """Which part of a fact runs past the embedder's window. Measured on
+        the texts the lanes really embed (_finder_texts): the value part is
+        address + value (lane 2, or lane 0 when there is no why), the why
+        part address + why (lane 1); lane 0 holds both and runs past whenever
+        the why is long, which is why the other two exist. Past the window
+        means words no vector holds. Counted in the embedder's own tokens, or
+        estimated (and said to be) when its tokenizer cannot be reached.
+        Silent for an embedder that names no window, and never a reason to
+        fail a write."""
+        limit = getattr(self._model, "max_seq_length", None)
+        if not limit:
             return []
         head = "  ".join([key] if project == FUNDAMENTALS else [project, key])
         notes = []
         for part, text in (("value", f"{head}  {value}"), ("why", f"{head}  {why}" if why else None)):
             if not text:
                 continue
-            try:
-                n = len(tok(text, add_special_tokens=True, truncation=False, verbose=False)["input_ids"])
-            except Exception:  # noqa: BLE001 - a note is never worth a failed write
-                return notes
-            if n > limit:
-                notes.append(
-                    f"the finder reads the first {limit} tokens of the {part} part (its address + {part}); this one runs "
-                    f"to {n}, so its last {n - limit} are in no vector (lexical search still sees every word). "
-                    f"A fact of one claim fits; split it if it holds several.")
+            n = self.count_tokens(text)
+            about = ""
+            if n is None:
+                n, about = _estimate_tokens(text) + 2, "about "     # + the two special tokens it would add
+            if n <= limit:
+                continue
+            counted = " (estimated: the embedder's tokenizer was not reachable)" if about else ""
+            advice = ("A fact of one claim fits; split it if it holds several." if part == "value" else
+                      "The reason is what falls off the end: put it first, and leave the how (paths, versions, "
+                      "to-dos) to the code and its docs, or split the why across facts that each hold one.")
+            notes.append(
+                f"the finder reads the first {limit} tokens of the {part} part (its address + {part}); this one runs "
+                f"to {about}{n}{counted}, so its last {about}{n - limit} are in no vector (lexical search still "
+                f"sees every word). {advice}")
         return notes
 
     def search(self, query: str, k: int,

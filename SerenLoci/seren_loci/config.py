@@ -100,6 +100,14 @@ class StorageConfig(BaseModel):
     # own facts 0.73 against 0.77). So: a knob per install, full strength by
     # default. Not read by an embedding-free store, which has only the words.
     words_weight: float = 1.0
+    # A fact is one short claim; its why can be long (design note, 25 Nov
+    # 2026: cutting ten facts from a median of about 110 tokens to about 25,
+    # the rest moved into their whys, put four more of them first for the
+    # question that asked for them and moved none down). A write whose value
+    # runs past this many tokens is answered with a note saying so, never
+    # refused. Counted with the embedder's own tokenizer when there is one,
+    # estimated (about 1.3 a word) when not. 0 = no note.
+    fact_max_tokens: int = 64
     # HOW a match on the words is scored in a hybrid store (29-30 Nov 2026).
     #   "flat"      the default: FTS5's bm25 with only its length penalty
     #               taken out (b = 0). The same rarity, the same credit for
