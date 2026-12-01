@@ -84,6 +84,13 @@ updates:
   allow_prerelease: false      # true would offer you e.g. 2.0.0rc1
   # index_url: "https://pypi.org/pypi/{distribution}/json"   # private index?
 
+# ── Viewer ────────────────────────────────────────────────────────────────
+#
+# home_project: the one project the City treats as home - its tower stands
+# third and wears a warm rose. Blank = no project is singled out.
+# viewer:
+#   home_project: ""
+
 # ── Figures: the exhibits a fact cites (seren_sinew.blobs) ───────────────
 #
 # A fact can cite a picture, a clip, a sound or a PDF - the wiring photo, the

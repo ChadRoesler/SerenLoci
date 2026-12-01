@@ -611,8 +611,10 @@ function skyCity(data) {
     if (SKY.city) { SKY.scene.remove(SKY.city); SKY.city.traverse(o => { o.geometry && o.geometry.dispose(); }); }
     const city = new THREE.Group();
     SKY.city = city; SKY.floors = []; SKY.meshes = []; SKY.byAddr = new Map(); SKY.ways = []; SKY.walkers = []; SKY.beacons = [];
+    // home: the install's viewer.home_project (blank = none), handed in with /city
+    const home = data.home_project || null;
     const order = [...data.towers].sort((a, b) => {
-        const rank = p => p.project === "*" ? 0 : p.project === "seren" ? 1 : p.project === "wren" ? 2 : 3;
+        const rank = p => p.project === "*" ? 0 : p.project === "seren" ? 1 : (home && p.project === home) ? 2 : 3;
         return rank(a) - rank(b) || b.floors.length - a.floors.length || a.project.localeCompare(b.project);
     });
     // where each tower stands: the place a hand moved it to (skyGrab, kept
@@ -625,7 +627,7 @@ function skyCity(data) {
     const wins = [0, 1, 2, 3, 4, 5].map(skyWindows);
     let maxH = 0, ext = 0, k = 0;
     order.forEach((tw, i) => {
-        const hue = tw.project === "*" ? 44 : tw.project === "wren" ? 345 : (190 + (k++) * 137.508) % 360;
+        const hue = tw.project === "*" ? 44 : (home && tw.project === home) ? 345 : (190 + (k++) * 137.508) % 360;
         const [cx, cz] = cells[i].map(v => v * SKY_BLOCK);
         SKY.cellOf[tw.project] = cells[i];
         ext = Math.max(ext, Math.abs(cx), Math.abs(cz));

@@ -148,11 +148,22 @@ curl -X POST localhost:7422/search -H 'content-type: application/json' \
 | GET    | `/fact/citations`| What a fact rests on, what rests on it, what changed under it. |
 | POST   | `/fact/still-holds` | Looked at, still holds: clear its recheck (`?project=&key=`). |
 | GET    | `/recheck`       | Every fact something it rests on changed under.        |
-| GET    | `/city`          | The skyline: a tower per project, floors oldest first, skyways. |
+| GET    | `/city`          | The skyline: a tower per project, floors oldest first, skyways, and `home_project` (below). |
 | GET    | `/facts`         | List facts in scope (`?project=&include_superseded=`). |
 | GET    | `/counts`        | `{live, history, projects, figures}`.                  |
 | POST   | `/search`        | Exact + finder discovery, ranked.                      |
-| GET    | `/` `/health`    | Service info / liveness.                               |
+| GET    | `/` `/health`    | Service info / liveness. `/` names the configured `embedder` (null on an embedding-free store). |
+
+`GET /` carries `embedder`: the configured embedding model, the same name the
+snapshot manifests record, or null when there is none. It is read from config,
+so it is there while the finder is still warming. A caller that learns from
+this store's distances (the Corpus Callosum's habit) keys what it learned on
+it, because a new embedder moves every distance.
+
+`viewer.home_project` (or `SEREN_LOCI_HOME_PROJECT`), blank by default, names
+the one project the City treats as home: its tower stands third, after the
+fundamentals and the stack's own, and wears a warm rose instead of a hue from
+the spiral. Blank, no project is singled out.
 
 Every search hit carries a normalized **0-1 score** (`exact`->1.0,
 `hybrid`->RRF fused into 0..1, `lexical`->bm25 mapped above 0). That's the common
@@ -272,6 +283,7 @@ facts that share wording across projects.
 | `tests/test_keeping.py` | 28 tests - `why_changed` on supersede, forget and search hits; the column arriving on an old store; write notes (no why, a reason with nothing to replace, folding project names); `move_fact` (history follows, refusals, scopes stay strict, figures travel); the routes and MCP tools |
 | `tests/test_project_in_text.py` | 5 tests - an unscoped question naming a project finds that project's fact; scoped search unchanged; a moved fact is found under its new project; an FTS table from before the project column is rebuilt once on boot, history included |
 | `tests/test_why_lane.py` | 11 tests - a word only the why holds finds its fact behind a long value; every lane moves with the fact; one hit per fact; a one-lane index rebuilds on boot; window notes (gated on `sqlite_vec`) |
+| `tests/test_root_and_home.py` | 5 tests - `GET /` names the configured embedder (null on the floor), from config while the finder is still warming; `viewer.home_project` is blank by default, reaches `/city` and can come from the environment; the City names no project of its own beyond `*` and `seren` |
 | `tests/test_fact_shape.py` | 8 tests - a long fact is noted and a short one is not; `fact_max_tokens` moves the line; counted in the embedder's own tokens, estimated (and said to be) on the floor or without a tokenizer; a why past the window noted with its count; the route and the tool carry the notes |
 
 Run with pytest (sqlite-vec-gated tests need the `[vector]` install or a

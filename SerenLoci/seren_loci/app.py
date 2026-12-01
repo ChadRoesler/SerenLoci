@@ -226,6 +226,13 @@ def create_app(config: LociConfig | None = None) -> FastAPI:
         return {
             "service": "SerenLoci",
             "version": APP_VERSION,
+            # The configured embedding model, as the snapshot manifests record
+            # it (null on an embedding-free store). Read straight from config,
+            # so it is here while the finder is still warming and costs no
+            # model load. A caller that learns from this store's distances
+            # (the Corpus Callosum's habit) keys what it learned on it: a new
+            # embedder moves every distance.
+            "embedder": cfg.storage.embedding_model or None,
             "counts": store.counts(),
             "finder": store.finder_kind,
             "finder_state": store.finder_state,

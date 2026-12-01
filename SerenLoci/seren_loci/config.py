@@ -200,6 +200,17 @@ class FiguresConfig(BaseModel):
     sources: list[Union[str, dict[str, Any]]] = []   # a folder, a URL prefix, or {url, bearer_token | bearer_token_env}
 
 
+class ViewerConfig(BaseModel):
+    """How the viewer draws this store.
+
+    home_project: one project the City treats as the home of whoever lives
+    with this store: its tower stands third (after the fundamentals and the
+    stack's own) and wears a warm rose instead of a hue from the spiral.
+    Blank, the default: no project is anyone's home and none is singled out.
+    Each install names its own; nothing is reserved for a name in the code."""
+    home_project: str = ""
+
+
 class LociConfig(BaseModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
@@ -207,6 +218,7 @@ class LociConfig(BaseModel):
     updates: UpdatesConfig = Field(default_factory=UpdatesConfig)
     backup: BackupConfig = Field(default_factory=BackupConfig)
     figures: FiguresConfig = Field(default_factory=FiguresConfig)
+    viewer: ViewerConfig = Field(default_factory=ViewerConfig)
 
     def resolved_backup_dir(self) -> Path:
         """Where snapshots go: backup.dir, or `backups` beside the database."""
@@ -263,6 +275,8 @@ def _apply_env_overrides(cfg: LociConfig) -> LociConfig:
         cfg.storage.embedding_cache_path = v
     if v := env.get("SEREN_LOCI_EMBEDDING_MODEL"):
         cfg.storage.embedding_model = v
+    if (v := env.get("SEREN_LOCI_HOME_PROJECT")) is not None:
+        cfg.viewer.home_project = v.strip()
     if v := env.get("SEREN_LOCI_TRUST_SYSTEM_STORE"):
         cfg.tls.trust_system_store = v.lower() in ("1", "true", "yes", "on")
     # Update checking is cosmetic, so it gets a deploy-time off switch that

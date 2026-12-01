@@ -36,8 +36,13 @@ async def recheck(request: Request):
 async def city(request: Request):
     """Every live fact as a skyline: a tower per project, a floor per fact
     (oldest at the bottom), and the skyways between floors - what rests on
-    what. Read-only; what the viewer's Skyline draws."""
-    return request.app.state.store.city()
+    what. Read-only; what the viewer's Skyline draws. home_project is the
+    install's viewer.home_project (blank: none), the one tower the City
+    stands third and colours as home."""
+    out = request.app.state.store.city()
+    cfg = getattr(request.app.state, "config", None)
+    out["home_project"] = (cfg.viewer.home_project.strip() if cfg is not None else "") or None
+    return out
 
 
 @router.get("/counts")
