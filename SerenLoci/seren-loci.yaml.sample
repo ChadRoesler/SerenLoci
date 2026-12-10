@@ -33,6 +33,9 @@ server:
   #   Authorization: Bearer <token>
   # on every endpoint except /, /health, and /viewer.
   bearer_token: ""
+  # Better: point at the secret instead of writing it here. Precedence is inline > keyring > env.
+  # bearer_token_env: SEREN_LOCI_TOKEN           # the NAME of an env var holding the token
+  # bearer_token_keyring: "seren-loci/bearer"    # "service/username" in the OS keychain
 
 storage:
   # The WHOLE left brain is one sqlite file. ~ is expanded; the parent dir is
@@ -52,6 +55,21 @@ storage:
   embedding_model: null
   # embedding_model: sentence-transformers/all-MiniLM-L6-v2
   embedding_device: cpu   # "cpu", or "cuda" if you've got the VRAM to spare
+  # Where the model's weights are cached. null = `models` beside the database. Point two
+  # services at one folder to share them.
+  # embedding_cache_path: null
+
+  # With a model set, how much a match on the WORDS counts beside a match on the meaning (0 to 1).
+  # What suits depends on how the store is asked: looked up by exact terms, the words earn their keep.
+  words_weight: 1.0
+  # How a word match is scored: flat (bm25 with no penalty for a long fact), bm25 (a long fact
+  # is marked down, as through 5.8), or coverage (which of the question's words the fact has,
+  # each weighed by how rare it is in this store).
+  words_mode: flat
+
+  # A fact is one short claim; its why can be long. A value past this many tokens is answered
+  # with a note saying so, never refused.
+  fact_max_tokens: 64
 
 # -- Corporate / intercepting-proxy support (opt-in) ------------------------
 # If you're on a corporate network that does TLS interception (Zscaler,
@@ -111,3 +129,18 @@ updates:
 #
 # backup.compress: gz | xz | none - how an archive is compressed when a
 # Lodestar pulls one (xz is about half the size on a database).
+#
+# ── Backups ────────────────────────────────────────────────────
+#
+# backup:
+#   enabled: true
+#   dir: ""               # blank = `backups` beside the store. Another disk survives a dead one.
+#   every_hours: 24       # a snapshot whenever the newest is older than this; 0 = only when asked
+#   keep_daily: 14        # the newest 14 are kept...
+#   keep_weekly: 8        # ...then one a week for 8 weeks
+#   compress: gz          # gz | xz | none
+#   # THE RESTORE. A snapshot folder (or its .tar.gz) to put back at startup, and why. Only into
+#   # an EMPTY store: one that holds anything is never overwritten. No route and no tool does
+#   # this, on purpose: it is these two keys and a restart.
+#   restore_from: ""
+#   restore_reason: ""

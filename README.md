@@ -144,6 +144,77 @@ tls:
 
 ---
 
+## Reference
+
+Everything this service takes and answers, in one place. `tests/test_readme_names_everything.py` fails when a config field or a route is missing from this file or from `seren-loci.yaml.sample`, so the list cannot fall behind the code.
+
+### Every config field
+
+All optional: with no file at all the defaults below are what runs. `SEREN_LOCI_*` env vars override the file.
+
+| field | default | what it does |
+|---|---|---|
+| `server.host` | `127.0.0.1` | The address it listens on. Beyond loopback it needs a token, or `allow_open_lan`. |
+| `server.port` | `7422` | The port. |
+| `server.bearer_token_env` | empty | The NAME of an env var holding the token callers must present. Empty across all three pointers means no auth. |
+| `server.bearer_token_keyring` | empty | The same token, as `service/username` in the OS keychain. |
+| `server.bearer_token` | empty | The same token written inline: the escape hatch. Precedence is inline, then keyring, then env. |
+| `server.allow_open_lan` | `false` | Written consent to listen beyond loopback with no token. Without it that combination refuses to start. |
+| `storage.db_path` | `~/.seren-loci/loci.db` | The whole store: one sqlite file. Back this up. |
+| `storage.embedding_model` | none | The optional finder by meaning. None: exact key and words (FTS5) only, with no vector dependencies at all. A model name builds a sqlite-vec index over the facts; exact-key hits still lead at score 1.0. Needs the `[vector]` extra. |
+| `storage.embedding_device` | `cpu` | `cpu`, or `cuda`. |
+| `storage.embedding_cache_path` | `models` beside the database | Where the model's weights are cached. Point two services at one folder to share them. |
+| `storage.words_weight` | `1.0` | With a model set: how much a match on the words counts beside a match on the meaning, 0 to 1. What suits depends on what the store holds and how it is asked: where facts are looked up by their exact terms, the words earn their keep. |
+| `storage.words_mode` | `flat` | How a match on the words is scored. `flat`: bm25 with its length penalty taken out, so a long fact is not marked down. `bm25`: as it was through 5.8, a long fact marked down. `coverage`: which of the question's words the fact has, each weighed by how rare it is in this store, and nothing else. |
+| `storage.fact_max_tokens` | `64` | A fact is one short claim; its why can be long. A write whose value runs past this many tokens is answered with a note saying so, never refused. |
+| `tls.trust_system_store` | `false` | Route outbound TLS through the OS trust store, for a box behind an intercepting proxy whose root CA is not in Python's bundle. Needs the `[corp]` extra. |
+| `updates.enabled` | `true` | Ask the package index whether a newer release exists and report it on `GET /`. It never upgrades itself. |
+| `updates.check_interval_hours` | `6` | How long an answer is cached. The lookup is never in the request path. |
+| `updates.allow_prerelease` | `false` | Offer release candidates too. |
+| `updates.index_url` | PyPI's JSON API | Where to ask. Change it for a private index. |
+| `backup.enabled` | `true` | Take snapshots of the store. |
+| `backup.dir` | `backups` beside the store | Where snapshots go. Point it at another disk: a copy on the same disk survives a bad migration, not a dead disk. |
+| `backup.every_hours` | `24` | A snapshot whenever the newest is older than this. 0: never on its own, only when something asks. |
+| `backup.keep_daily` | `14` | The newest this-many snapshots are kept... |
+| `backup.keep_weekly` | `8` | ...then one a week for this many weeks. |
+| `backup.compress` | `gz` | How an archive is compressed when one is handed over: `gz`, `xz` (about half the size on a database) or `none`. |
+| `backup.restore_from` | empty | A snapshot folder (or its `.tar.gz`) to put back at startup. Only into an EMPTY store: one that holds anything is never overwritten, and the key is passed by with a line in the log. No route and no tool does this, on purpose: it is these two keys and a restart. |
+| `backup.restore_reason` | empty | Why it is being restored, kept with the restore. |
+| `figures.enabled` | `true` | Let facts cite figures. |
+| `figures.dir` | `figures` beside the database | Where the bytes go, each under its hash. |
+| `figures.max_bytes` | 256 MB | The most one may weigh. |
+| `figures.max_total` | 32 GB | The most the folder may hold. |
+| `figures.sources` | none | Where one may be taken from: a folder on this box, a URL prefix, or `{url, bearer_token_env}` for a source that wants a token. Nothing listed means nothing can be kept, and the tool says so. |
+| `viewer.home_project` | none | The one project the City treats as home: its tower stands third and wears the warm hue. |
+
+### Every route
+
+| route | what it does |
+|---|---|
+| `GET /` | What this is, its version, and whether a newer release exists. |
+| `GET /health` | Liveness. |
+| `GET /viewer` | The viewer. |
+| `POST /fact` | Set, or replace, the live value for (project, key). The old value is kept as history. |
+| `GET /fact` | The live value for (project, key). Exact address in, the one thing out, no ranking. 404 with no live value. |
+| `DELETE /fact` | Retire the live value. The row stays as history, with `why_changed` if given. |
+| `POST /fact/move` | Move the live value to another address. The old address is retired and the history follows. |
+| `GET /fact/history` | Every value (project, key) has held, newest first. |
+| `POST /fact/cite` | (project, key) rests on (on_project, on_key): it holds because that one does. |
+| `DELETE /fact/cite` | Take a citation back. |
+| `GET /fact/citations` | What the fact rests on, what rests on it, and what changed under it. |
+| `POST /fact/still-holds` | Looked at, and it still holds: clears what waited to be rechecked. |
+| `GET /recheck` | The facts something they rest on has changed under. |
+| `POST /fact/figures` | Cite a figure on the live value, from a path or URL under `figures.sources`. |
+| `GET /fact/figures` | The figures the live value cites. |
+| `GET /fact/figures/{digest}` | One figure's bytes, only through the live fact that cites it. |
+| `DELETE /fact/figures/{digest}` | Take one figure off the live value. |
+| `GET /figures` | Every figure kept, once each, newest first, with the facts citing it. |
+| `GET /facts` | All live facts, optionally one project's. `include_superseded=true` folds the history in. |
+| `GET /counts` | `{live, history, projects}`: the store at a glance. |
+| `GET /city` | Every live fact as a skyline: a tower per project, a floor per fact, and the skyways between facts that rest on each other. |
+| `POST /search` | Find facts. An exact key leads at score 1.0; below it, a match on the words, and on the meaning too when a model is set. |
+| `POST /by_name` | The live facts filed under any of `names` (a project, a key, or words of either), by exact name and never by meaning. What lets an episode tagged with a thing bring the facts about that thing. |
+
 ## Where it sits in the constellation
 
 - **SerenMemory** - the right brain. Fuzzy, consolidated, episodic. General-purpose AI memory protocol.
