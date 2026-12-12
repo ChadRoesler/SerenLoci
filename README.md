@@ -95,17 +95,17 @@ curl -X POST localhost:7422/search -H 'content-type: application/json' \
 
 ## API
 
-| Method | Path             | What                                                   |
-|--------|------------------|--------------------------------------------------------|
-| POST   | `/fact`          | Set/replace a fact (strict supersede, `why_changed` kept on the old value). Names the superseded id, or null, and carries `notes`. |
-| GET    | `/fact`          | The live value for `?project=&key=` (project defaults to `*`). 404 if none. |
-| GET    | `/fact/history`  | Every value a key has held, newest first, following moves back. |
-| DELETE | `/fact`          | Retire (soft-supersede) the live value for a key (`?why_changed=`). |
-| POST   | `/fact/move`     | Move the live value to `{to_project, to_key}` with `why_changed`. 404 nothing live, 409 target taken. |
-| GET    | `/facts`         | List facts in scope (`?project=&include_superseded=`). |
-| GET    | `/counts`        | `{live, history, projects}`.                           |
-| POST   | `/search`        | Exact + finder discovery, ranked.                      |
-| GET    | `/` `/health`    | Service info / liveness.                               |
+| Method | Path | What |
+| --- | --- | --- |
+| POST | `/fact` | Set/replace a fact (strict supersede, `why_changed` kept on the old value). Names the superseded id, or null, and carries `notes`. |
+| GET | `/fact` | The live value for `?project=&key=` (project defaults to `*`). 404 if none. |
+| GET | `/fact/history` | Every value a key has held, newest first, following moves back. |
+| DELETE | `/fact` | Retire (soft-supersede) the live value for a key (`?why_changed=`). |
+| POST | `/fact/move` | Move the live value to `{to_project, to_key}` with `why_changed`. 404 nothing live, 409 target taken. |
+| GET | `/facts` | List facts in scope (`?project=&include_superseded=`). |
+| GET | `/counts` | `{live, history, projects}`. |
+| POST | `/search` | Exact + finder discovery, ranked. |
+| GET | `/` `/health` | Service info / liveness. |
 
 Every search hit carries a normalized **0-1 score**: `exact` is 1.0, `hybrid`
 is the vector lane's `1/(1+distance)` and the lexical lane's squashed bm25 fused
