@@ -7,7 +7,7 @@ Where [SerenMemory](https://github.com/ChadRoesler/SerenMemory) (the right
 brain) holds fuzzy, episodic memory - *"we ground on the embedder migration for
 a week, it was a slog"* - Loci holds **facts**:
 
-```
+``` text
 { project, key, value, why }
 ```
 
