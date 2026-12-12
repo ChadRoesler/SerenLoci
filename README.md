@@ -153,7 +153,7 @@ Everything this service takes and answers, in one place. `tests/test_readme_name
 All optional: with no file at all the defaults below are what runs. `SEREN_LOCI_*` env vars override the file.
 
 | field | default | what it does |
-|---|---|---|
+| --- | --- | --- |
 | `server.host` | `127.0.0.1` | The address it listens on. Beyond loopback it needs a token, or `allow_open_lan`. |
 | `server.port` | `7422` | The port. |
 | `server.bearer_token_env` | empty | The NAME of an env var holding the token callers must present. Empty across all three pointers means no auth. |
@@ -190,7 +190,7 @@ All optional: with no file at all the defaults below are what runs. `SEREN_LOCI_
 ### Every route
 
 | route | what it does |
-|---|---|
+| --- | --- |
 | `GET /` | What this is, its version, and whether a newer release exists. |
 | `GET /health` | Liveness. |
 | `GET /viewer` | The viewer. |
