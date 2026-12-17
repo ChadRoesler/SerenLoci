@@ -16,18 +16,20 @@ router = APIRouter(tags=["facts"])
 
 @router.get("/facts")
 async def list_facts(request: Request, project: Optional[str] = None,
-                     include_superseded: bool = False):
+                     include_superseded: bool = False, since: Optional[float] = None):
     """All live facts, newest-key-order, optionally scoped to one project.
     Pass include_superseded=true to fold in history rows too (for the audit
-    view)."""
+    view). `since` (a unix time) keeps the ones whose claim was made at or
+    after it: new facts and changes of mind, never a rewording or a move."""
     store = request.app.state.store
-    facts = store.list_facts(project=project, include_superseded=include_superseded)
+    facts = store.list_facts(project=project, include_superseded=include_superseded, since=since)
     return {"count": len(facts), "facts": [f.model_dump() for f in facts]}
 
 
 @router.get("/recheck")
 async def recheck(request: Request):
-    """The facts something they rest on changed under (23 Oct 2026)."""
+    """The facts something they rest on changed under (23 Oct 2026), and the
+    ones something outside the store flagged (POST /fact/recheck)."""
     rows = request.app.state.store.to_recheck()
     return {"count": len(rows), "facts": rows}
 

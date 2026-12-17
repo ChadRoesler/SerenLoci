@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse
 
 from typing import Optional
 
-from ..models.schemas import FactMove, FactWrite, FigureWrite, FUNDAMENTALS
+from ..models.schemas import FactDates, FactMove, FactWrite, FigureWrite, FUNDAMENTALS, RecheckRaise
 
 router = APIRouter(prefix="/fact", tags=["facts"])
 
@@ -31,6 +31,10 @@ async def set_fact(request: Request, w: FactWrite = Body(...)):
     when nothing was kept: the field's presence says this store keeps
     reasons), and carries the store's `notes` on the write (never a refusal:
     the fact is set either way).
+
+    `reworded: true` says this is the live value in other words: the claim
+    keeps its dates (`claimed_at`, `confirmed_at`), nothing resting on it is
+    marked to recheck, and the answer's `reworded` says a value was reworded.
     """
     store = request.app.state.store
     prior = store.get_fact(w.project, w.key)   # was there a live value?
@@ -40,6 +44,7 @@ async def set_fact(request: Request, w: FactWrite = Body(...)):
         "fact": fact.model_dump(),
         "superseded": prior.id if prior else None,
         "why_changed": ((w.why_changed or "").strip() or None) if prior else None,
+        "reworded": bool(w.reworded and prior is not None),
         "notes": store.write_notes(w, replaced=prior is not None),
     }
 
@@ -222,5 +227,54 @@ async def citations(request: Request, key: str, project: str = FUNDAMENTALS):
 
 @router.post("/still-holds")
 async def still_holds(request: Request, key: str, project: str = FUNDAMENTALS):
-    """Looked at, and it still holds: clear what waited to be rechecked."""
-    return {"ok": True, "cleared": request.app.state.store.still_holds(project, key)}
+    """Looked at, and it still holds: clear what waited to be rechecked, and
+    stamp the live value as confirmed now (`confirmed_at`; null when there is
+    no live value there), whether or not anything was waiting."""
+    store = request.app.state.store
+    cleared = store.still_holds(project, key)
+    f = store.get_fact(project, key)
+    return {"ok": True, "cleared": cleared, "confirmed_at": f.confirmed_at if f else None}
+
+
+@router.post("/dates")
+async def set_dates(request: Request, d: FactDates = Body(...)):
+    """Say outright when the live claim was first made (`claimed_at`), when it
+    was last confirmed (`confirmed_at`), or both: for a copy that carries a
+    store's dates across, and for putting right a tidy that reworded facts
+    without saying so. The live row is stamped where it stands; no value
+    changes and no history is written. 404 with no live value; 400 for no
+    date, a date in the future, or a confirmation before the claim."""
+    try:
+        f = request.app.state.store.set_dates(d.project, d.key, d.claimed_at, d.confirmed_at)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if f is None:
+        raise HTTPException(404, f"no live fact for project={d.project!r} key={d.key!r}")
+    return {"ok": True, "fact": f.model_dump()}
+
+
+@router.post("/recheck")
+async def raise_recheck(request: Request, r: RecheckRaise = Body(...)):
+    """Something outside the store says the live value may no longer hold: a
+    memory newer than the fact that disagrees with it, say. One flag for each
+    (`by`, `ref`); `raised` is false when it was there already, or when the
+    fact was written or confirmed after `at` (`why` says which, and
+    `stands_since` the date the fact stands since). GET /recheck lists it; it
+    clears when the fact is written again or said to still hold. 404 with no
+    live value, 400 without a `by` and a `ref`."""
+    try:
+        got = request.app.state.store.raise_recheck(r.project, r.key, r.by, r.ref, r.what, r.note, r.at)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "project": r.project, "key": r.key, **got}
+
+
+@router.delete("/recheck")
+async def drop_recheck(request: Request, key: str, by: str, ref: str, project: str = FUNDAMENTALS):
+    """Take back a flag raised from outside (`by`, `ref`): whoever raised it
+    no longer says so. 404 when there was none."""
+    if not request.app.state.store.drop_recheck(project, key, by, ref):
+        raise HTTPException(404, "no such flag was raised on that fact")
+    return {"ok": True}

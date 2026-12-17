@@ -46,6 +46,23 @@ reason it stopped being the answer is kept on the *old* row
 (`set_fact(..., why_changed=...)`, `DELETE /fact?why_changed=`, `move_fact`).
 The new value's why stays about the fact, and `fact_history` reads like a log.
 
+**And when the claim was made.** A row's `created_at` is when that row was
+written, and a rewording writes a new row: the day after one store was tidied,
+419 of its 468 facts looked a day old. So a fact also carries `claimed_at`,
+the date its claim was first made, and `confirmed_at`, the last time someone
+looked and said it still holds (`still_holds`, with or without a recheck
+waiting). A new fact and a change of mind are dated when they are written. A
+rewording (`set_fact(..., reworded=True)`) and a move keep the claim's date. A
+fact stands as of the later of the two, and that is the date to weigh it by
+against anything else that is dated. `reworded` is the writer's word: nothing
+in the store can tell a rewording from a change of mind, and a real change is
+usually the smaller edit. `GET /facts?since=` lists the claims made since a
+time: new facts and changes of mind, never a rewording or a move. And
+whoever knows a claim's dates can say them outright (`POST /fact/dates`): a
+copy carrying another store's dates across, or a tidy that reworded facts
+without saying so being put right. That stamps the live row where it stands,
+with no new value and no history.
+
 ---
 
 ## Keeping it
@@ -135,7 +152,7 @@ curl -X POST localhost:7422/search -H 'content-type: application/json' \
 
 | Method | Path             | What                                                   |
 |--------|------------------|--------------------------------------------------------|
-| POST   | `/fact`          | Set/replace a fact (strict supersede, `why_changed` kept on the old value). Names the superseded id, or null, and carries `notes`. |
+| POST   | `/fact`          | Set/replace a fact (strict supersede, `why_changed` kept on the old value). Names the superseded id, or null, and carries `notes`. `reworded: true` says it is the same claim in other words: the claim keeps its date. |
 | GET    | `/fact`          | The live value for `?project=&key=` (project defaults to `*`). 404 if none. |
 | GET    | `/fact/history`  | Every value a key has held, newest first, following moves back. |
 | DELETE | `/fact`          | Retire (soft-supersede) the live value for a key (`?why_changed=`). |
@@ -146,10 +163,13 @@ curl -X POST localhost:7422/search -H 'content-type: application/json' \
 | POST   | `/fact/cite`     | `{project, key, on_project, on_key, why}`: the fact rests on another. 400 itself, 404 not live. |
 | DELETE | `/fact/cite`     | Take a citation back (`?project=&key=&on_project=&on_key=`). |
 | GET    | `/fact/citations`| What a fact rests on, what rests on it, what changed under it. |
-| POST   | `/fact/still-holds` | Looked at, still holds: clear its recheck (`?project=&key=`). |
-| GET    | `/recheck`       | Every fact something it rests on changed under.        |
+| POST   | `/fact/still-holds` | Looked at, still holds: clear its recheck and stamp `confirmed_at`, with or without one waiting (`?project=&key=`). |
+| POST   | `/fact/dates`    | `{project, key, claimed_at, confirmed_at}`: say outright when the live claim was made or last confirmed. Stamps the row where it stands. 404 not live, 400 a date that cannot be. |
+| POST   | `/fact/recheck`  | `{project, key, by, ref, what, note, at}`: something outside the store says the fact may not hold. Once for each (`by`, `ref`); not raised when the fact was written or confirmed after `at`. 404 not live. |
+| DELETE | `/fact/recheck`  | Take such a flag back (`?project=&key=&by=&ref=`). 404 when there was none. |
+| GET    | `/recheck`       | Every fact something it rests on changed under, or something outside the store flagged. |
 | GET    | `/city`          | The skyline: a tower per project, floors oldest first, skyways, and `home_project` (below). |
-| GET    | `/facts`         | List facts in scope (`?project=&include_superseded=`). |
+| GET    | `/facts`         | List facts in scope (`?project=&include_superseded=&since=`). `since`: the claims made at or after that time. |
 | GET    | `/counts`        | `{live, history, projects, figures}`.                  |
 | POST   | `/search`        | Exact + finder discovery, ranked.                      |
 | GET    | `/` `/health`    | Service info / liveness. `/` names the configured `embedder` (null on an embedding-free store). |
@@ -220,6 +240,20 @@ changed; `get_fact` and every search hit carry `recheck`; the write's `notes`
 say how many it marked. Rewriting the fact, or `still_holds`, clears it. A
 new key that replaces an old design without retiring the old one fires
 nothing, so a design that changes supersedes or retires its old facts.
+
+A **rewording** is the same claim, so it marks nothing: the facts resting on
+it are left alone, and a recheck waiting under the reworded fact stays,
+because only its words were looked at.
+
+A recheck can also be **raised from outside** the store (`POST /fact/recheck`):
+by a memory newer than the fact that disagrees with it, say. It names who
+raises it and what of theirs it is about (`by`, `ref`), is raised once for each
+pair however often it is sent, and is not raised at all when the fact was
+written or confirmed after the date given (`at`): the fact has already
+answered that. It is listed with the others (a `because` with a `by`), rides on
+hits as `memory:<ref> disagrees`, and clears the same two ways; whoever raised
+it can take it back (`DELETE /fact/recheck`). The store never judges which of
+the two is right: it keeps the question until someone looks.
 
 The viewer's **City** draws it: a tower per project (`*` at the centre),
 a floor per fact stacked in the order its address was first written, a floor
@@ -326,14 +360,17 @@ All optional: with no file at all the defaults below are what runs. `SEREN_LOCI_
 | `POST /fact/cite` | (project, key) rests on (on_project, on_key): it holds because that one does. |
 | `DELETE /fact/cite` | Take a citation back. |
 | `GET /fact/citations` | What the fact rests on, what rests on it, and what changed under it. |
-| `POST /fact/still-holds` | Looked at, and it still holds: clears what waited to be rechecked. |
-| `GET /recheck` | The facts something they rest on has changed under. |
+| `POST /fact/still-holds` | Looked at, and it still holds: clears what waited to be rechecked and stamps the fact `confirmed_at`, with or without anything waiting. |
+| `POST /fact/dates` | Say outright when the live claim was first made, last confirmed, or both: for a copy that knows, or to put right a tidy that never said `reworded`. No value changes and no history is written. |
+| `POST /fact/recheck` | Something outside the store says the live value may no longer hold (`by`, `ref`, `what`, `note`, `at`). One flag for each (`by`, `ref`); none when the fact was written or confirmed after `at`. |
+| `DELETE /fact/recheck` | Take back a flag raised from outside. |
+| `GET /recheck` | The facts something they rest on has changed under, and the ones something outside the store flagged. |
 | `POST /fact/figures` | Cite a figure on the live value, from a path or URL under `figures.sources`. |
 | `GET /fact/figures` | The figures the live value cites. |
 | `GET /fact/figures/{digest}` | One figure's bytes, only through the live fact that cites it. |
 | `DELETE /fact/figures/{digest}` | Take one figure off the live value. |
 | `GET /figures` | Every figure kept, once each, newest first, with the facts citing it. |
-| `GET /facts` | All live facts, optionally one project's. `include_superseded=true` folds the history in. |
+| `GET /facts` | All live facts, optionally one project's. `include_superseded=true` folds the history in; `since` keeps the claims made at or after a time. |
 | `GET /counts` | `{live, history, projects}`: the store at a glance. |
 | `GET /city` | Every live fact as a skyline: a tower per project, a floor per fact, and the skyways between facts that rest on each other. |
 | `POST /search` | Find facts. An exact key leads at score 1.0; below it, a match on the words, and on the meaning too when a model is set. |
@@ -352,6 +389,7 @@ All optional: with no file at all the defaults below are what runs. `SEREN_LOCI_
 | `tests/test_hybrid_finder.py` | 10 tests - RRF fusion boosts docs in both rankers, RRF scores normalised to 0..1, exact still leads, scope-aware query augmentation keeps results in-scope, RRF formula correctness (direct unit test), `finder_kind` returns `"hybrid"` when embedder configured, graceful degradation to lexical if embedder import fails, unscoped search finds all projects |
 | `tests/test_fts_possessive.py` | 8 tests - a possessive (`Laionan's`, straight or curly) comes off a query word before it is quoted, so a question about someone's anything still finds them |
 | `tests/test_keeping.py` | 28 tests - `why_changed` on supersede, forget and search hits; the column arriving on an old store; write notes (no why, a reason with nothing to replace, folding project names); `move_fact` (history follows, refusals, scopes stay strict, figures travel); the routes and MCP tools |
+| `tests/test_claim_dates.py` | 21 tests - `claimed_at` (a new fact and a change of mind dated when written; a reword and a move keep the date) and `confirmed_at` (stamped by `still_holds`, with or without a recheck waiting); a reword marks nothing resting on it and leaves a waiting recheck; the columns arriving on an old store; `since`; both dates on a hit; a recheck raised from outside (once for each raiser, never when the fact was written or confirmed after it, cleared by a rewrite or `still_holds`, following a move, taken back); a claim's dates said outright (`POST /fact/dates`); routes and tools |
 | `tests/test_project_in_text.py` | 5 tests - an unscoped question naming a project finds that project's fact; scoped search unchanged; a moved fact is found under its new project; an FTS table from before the project column is rebuilt once on boot, history included |
 | `tests/test_why_lane.py` | 11 tests - a word only the why holds finds its fact behind a long value; every lane moves with the fact; one hit per fact; a one-lane index rebuilds on boot; window notes (gated on `sqlite_vec`) |
 | `tests/test_root_and_home.py` | 5 tests - `GET /` names the configured embedder (null on the floor), from config while the finder is still warming; `viewer.home_project` is blank by default, reaches `/city` and can come from the environment; the City names no project of its own beyond `*` and `seren` |

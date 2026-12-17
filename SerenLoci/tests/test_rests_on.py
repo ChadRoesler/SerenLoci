@@ -109,7 +109,7 @@ def test_still_holds_or_a_rewrite_clears_it(house):
     house.set_fact(project=HIP, key="sleep-touches-only-the-aging", value="Reworded.", why="same point")
     assert house.facts_to_recheck()["count"] == 2
     assert house.still_holds(project=HIP, key="the-brief-is-optional")["cleared"] == 1
-    assert not house.still_holds(project=HIP, key="the-brief-is-optional")["ok"], "once"
+    assert house.still_holds(project=HIP, key="the-brief-is-optional")["cleared"] == 0, "once"
     house.set_fact(project="alice", key="session-end-routine", value="Rewritten after looking.", why="checked")
     assert house.facts_to_recheck()["count"] == 0
     assert house.get_fact(project="alice", key="session-end-routine")["rests_on"][0]["key"] == \

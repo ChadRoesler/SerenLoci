@@ -36,6 +36,12 @@ dictionary. The value tells you *what*; the why is what stops you re-learning it
 the painful way - and it's searchable, so "that CUDA thing" finds a fact whose
 *reason* mentions CUDA even when the key doesn't.
 
+**A claim has a date of its own.** `created_at` is when a row was written, and
+a rewording writes a new row. `claimed_at` is when the claim was first made (a
+rewording sent with `reworded: true` and a move keep it), and `confirmed_at`
+the last time `still_holds` said it still holds. A fact stands as of the later
+of the two.
+
 ---
 
 ## The floor is free
@@ -102,7 +108,7 @@ curl -X POST localhost:7422/search -H 'content-type: application/json' \
 | GET | `/fact/history` | Every value a key has held, newest first, following moves back. |
 | DELETE | `/fact` | Retire (soft-supersede) the live value for a key (`?why_changed=`). |
 | POST | `/fact/move` | Move the live value to `{to_project, to_key}` with `why_changed`. 404 nothing live, 409 target taken. |
-| GET | `/facts` | List facts in scope (`?project=&include_superseded=`). |
+| GET | `/facts` | List facts in scope (`?project=&include_superseded=&since=`). `since`: the claims made at or after that time. |
 | GET | `/counts` | `{live, history, projects}`. |
 | POST | `/search` | Exact + finder discovery, ranked. |
 | GET | `/` `/health` | Service info / liveness. |
@@ -202,14 +208,17 @@ All optional: with no file at all the defaults below are what runs. `SEREN_LOCI_
 | `POST /fact/cite` | (project, key) rests on (on_project, on_key): it holds because that one does. |
 | `DELETE /fact/cite` | Take a citation back. |
 | `GET /fact/citations` | What the fact rests on, what rests on it, and what changed under it. |
-| `POST /fact/still-holds` | Looked at, and it still holds: clears what waited to be rechecked. |
-| `GET /recheck` | The facts something they rest on has changed under. |
+| `POST /fact/still-holds` | Looked at, and it still holds: clears what waited to be rechecked and stamps the fact `confirmed_at`, with or without anything waiting. |
+| `POST /fact/dates` | Say outright when the live claim was first made, last confirmed, or both: for a copy that knows, or to put right a tidy that never said `reworded`. No value changes and no history is written. |
+| `POST /fact/recheck` | Something outside the store says the live value may no longer hold (`by`, `ref`, `what`, `note`, `at`). One flag for each (`by`, `ref`); none when the fact was written or confirmed after `at`. |
+| `DELETE /fact/recheck` | Take back a flag raised from outside. |
+| `GET /recheck` | The facts something they rest on has changed under, and the ones something outside the store flagged. |
 | `POST /fact/figures` | Cite a figure on the live value, from a path or URL under `figures.sources`. |
 | `GET /fact/figures` | The figures the live value cites. |
 | `GET /fact/figures/{digest}` | One figure's bytes, only through the live fact that cites it. |
 | `DELETE /fact/figures/{digest}` | Take one figure off the live value. |
 | `GET /figures` | Every figure kept, once each, newest first, with the facts citing it. |
-| `GET /facts` | All live facts, optionally one project's. `include_superseded=true` folds the history in. |
+| `GET /facts` | All live facts, optionally one project's. `include_superseded=true` folds the history in; `since` keeps the claims made at or after a time. |
 | `GET /counts` | `{live, history, projects}`: the store at a glance. |
 | `GET /city` | Every live fact as a skyline: a tower per project, a floor per fact, and the skyways between facts that rest on each other. |
 | `POST /search` | Find facts. An exact key leads at score 1.0; below it, a match on the words, and on the meaning too when a model is set. |

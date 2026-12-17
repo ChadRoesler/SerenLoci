@@ -87,7 +87,7 @@ class LociToolImpl:
     # -- write ------------------------------------------------------------
     def set_fact(self, key: str, value: str, why: Optional[str] = None,
                  project: str = FUNDAMENTALS, keep: Optional[list[str]] = None,
-                 why_changed: Optional[str] = None) -> dict:
+                 why_changed: Optional[str] = None, reworded: bool = False) -> dict:
         """Set (or replace) a fact in the left brain: something you hold as
         true and want to find again by its address. Anything you deal with
         as fact belongs here - a convention, a decision, a contract between
@@ -116,6 +116,13 @@ class LociToolImpl:
         value in history, so the new why stays about the fact; fact_history
         shows it.
 
+        `reworded`: true when this says what the live value already says, in
+        other words (a tidy, a split, a clearer sentence). The claim then keeps
+        the date it was first made, nothing resting on it is marked to recheck,
+        and a recheck waiting under it stays. Leave it false when what you
+        hold to be true has changed, however small the edit: that is a new
+        claim, dated now.
+
         `keep`: exhibits this value cites - a wiring photo, a screenshot of
         the error, a diagram. Paths on this box or URLs under the shelves
         figures.sources names, or `figure:<digest>` to cite one the store
@@ -131,7 +138,7 @@ class LociToolImpl:
         """
         prior = self.store.get_fact(project, key)
         w = FactWrite(project=project, key=key, value=value, why=why,
-                      why_changed=why_changed, source=Source.MODEL)
+                      why_changed=why_changed, reworded=bool(reworded), source=Source.MODEL)
         fact = self.store.set_fact(w)
         out: dict[str, Any] = {
             "ok": True,
@@ -140,6 +147,7 @@ class LociToolImpl:
             "key": key,
             "superseded": prior.id if prior else None,
             "why_changed": ((why_changed or "").strip() or None) if prior else None,
+            "reworded": bool(reworded and prior is not None),
             "notes": self.store.write_notes(w, replaced=prior is not None),
         }
         if prior is not None and prior.figures:
@@ -305,19 +313,29 @@ class LociToolImpl:
         """The facts something they rest on CHANGED under: a cited fact was
         superseded or retired since. Each comes with how it reads now and,
         under `because`, what changed (the value there now, or null when it
-        was retired, and why_changed). For each: rewrite it with set_fact if
-        it no longer holds (that clears it), or call still_holds if it does.
+        was retired, and why_changed). A `because` with a `by` was raised from
+        outside the store: who says so, what of theirs it is about (`ref`) and
+        their `note`, a memory newer than the fact that disagrees with it,
+        say. For each: rewrite it with set_fact if it no longer holds (that
+        clears it), or call still_holds if it does.
         """
         rows = self.store.to_recheck()
         return {"count": len(rows), "facts": rows}
 
     def still_holds(self, key: str, project: str = FUNDAMENTALS) -> dict:
-        """Looked at a fact facts_to_recheck listed, and it still holds as
-        written: what was waiting under it is cleared. (A fact that no longer
-        holds is rewritten with set_fact instead, which clears it too.)"""
+        """Looked at a fact, and it still holds as written: what was waiting
+        to be rechecked under it is cleared, and it is stamped as confirmed
+        now (`confirmed_at`), so nothing older than today asks about it again.
+        Works on any live fact, with or without something waiting. (A fact
+        that no longer holds is rewritten with set_fact instead, which clears
+        it too.)"""
         n = self.store.still_holds(project, key)
-        return {"ok": n > 0, "project": project, "key": key, "cleared": n,
-                "note": "cleared" if n else "nothing was waiting to be rechecked under it"}
+        fact = self.store.get_fact(project, key)
+        if fact is None:
+            return {"ok": False, "project": project, "key": key, "cleared": n,
+                    "note": "there is no live fact at that address"}
+        return {"ok": True, "project": project, "key": key, "cleared": n, "confirmed_at": fact.confirmed_at,
+                "note": "cleared, and confirmed" if n else "nothing was waiting under it; confirmed"}
 
     # -- read (discovery) -------------------------------------------------
     def search_loci(self, query: str, n_results: int = 10,

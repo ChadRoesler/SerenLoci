@@ -39,7 +39,7 @@ import uuid
 from enum import Enum
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 
 # Reserved project scope meaning "true everywhere, not tied to one project".
@@ -96,6 +96,17 @@ class Fact(BaseModel):
     why: Optional[str] = None
     source: Source = Source.USER
     created_at: float = Field(default_factory=time.time)
+    # WHEN THE CLAIM WAS FIRST MADE (15 Dec 2026). created_at is when THIS ROW was
+    # written, and a rewording writes a new row: the day after a tidy, 419 of one
+    # store's 468 facts looked a day old, and anything that weighs a fact against
+    # something dated (a memory that disagrees with it) read every one of them as
+    # the newer word. A reword (FactWrite.reworded) and a move keep the date of the
+    # claim they carry; a new fact and a change of mind are dated when they are
+    # written. Blank on a row from before the column, where it reads as created_at.
+    claimed_at: Optional[float] = None
+    # The last time someone looked and said it still holds (still_holds). None:
+    # nobody has. A fact stands as of the later of claimed_at and confirmed_at.
+    confirmed_at: Optional[float] = None
 
     # Supersede bookkeeping. A LIVE fact has superseded_at = None. When a new
     # value lands for the same (project, key), the old row gets stamped here
@@ -117,6 +128,12 @@ class Fact(BaseModel):
     def is_live(self) -> bool:
         return self.superseded_at is None
 
+    @model_validator(mode="after")
+    def _a_claim_is_dated(self):
+        if self.claimed_at is None:
+            self.claimed_at = self.created_at
+        return self
+
 
 class FactWrite(BaseModel):
     """Inbound payload to set/replace a fact. No id/timestamps - the store
@@ -124,12 +141,21 @@ class FactWrite(BaseModel):
 
     why_changed: when this replaces a live value, why it changed. Kept on the
     value it replaces; with nothing to replace, there is nowhere to keep it
-    (a write note says so)."""
+    (a write note says so).
+
+    reworded: this says what the live value already says, in other words. The
+    claim keeps the date it was first made (claimed_at) and the date it was last
+    confirmed; the facts resting on it are not marked to recheck, and a recheck
+    waiting under it stays, because nothing was looked at but the wording. It is
+    the writer's word: nothing here can tell a rewording from a change of mind
+    (a real change is usually the smaller edit). With no live value to reword it
+    is a new fact, dated now, and a write note says so."""
     project: str = FUNDAMENTALS
     key: str
     value: str
     why: Optional[str] = None
     why_changed: Optional[str] = None
+    reworded: bool = False
     source: Source = Source.USER
     extra: dict[str, Any] = Field(default_factory=dict)
 
@@ -155,6 +181,37 @@ class FigureWrite(BaseModel):
     key: str
     source: str
     caption: Optional[str] = None
+
+
+class FactDates(BaseModel):
+    """Input shape for POST /fact/dates: say outright when the claim at
+    (project, key) was first made, when it was last confirmed, or both. For
+    whoever KNOWS: a copy of another store carrying its dates across, or
+    putting right a tidy that reworded facts without saying so. The live row
+    is stamped where it stands; no value changes and no history is written."""
+    project: str = FUNDAMENTALS
+    key: str
+    claimed_at: Optional[float] = None
+    confirmed_at: Optional[float] = None
+
+
+class RecheckRaise(BaseModel):
+    """Input shape for POST /fact/recheck: something OUTSIDE the store says the
+    live value at (project, key) may no longer hold. The store raises a recheck
+    itself when a fact another rests on changes; this is the door for everything
+    else that can know better than a fact does, a memory newer than it first.
+
+    `by` is who raises it ("memory", "hippocampus", a person) and `ref` what of
+    theirs it is about (a memory's id): one flag for each (by, ref), however
+    often it is raised. `at` is the date of what they hold. A fact written or
+    confirmed after that date has already answered it, and nothing is raised."""
+    project: str = FUNDAMENTALS
+    key: str
+    by: str
+    ref: str
+    what: str = "disagrees"
+    note: Optional[str] = None
+    at: Optional[float] = None
 
 
 class SearchRequest(BaseModel):
@@ -192,6 +249,10 @@ class SearchHit(BaseModel):
     live: bool = True
     superseded_at: Optional[float] = None
     why_changed: Optional[str] = None   # a retired hit's reason, when one was given
+    # When the claim was first made and when it was last said to still hold
+    # (Fact.claimed_at, Fact.confirmed_at): what a reader weighs the hit's age by.
+    claimed_at: Optional[float] = None
+    confirmed_at: Optional[float] = None
     # How many exhibits the fact cites. A count: a hit stays light, and
     # look_at_fact shows them.
     figures: int = 0

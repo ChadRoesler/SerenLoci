@@ -89,7 +89,9 @@ CREATE TABLE IF NOT EXISTS facts (
     superseded_at REAL,                          -- NULL == live
     superseded_by TEXT,
     extra         TEXT    NOT NULL DEFAULT '{}', -- JSON
-    why_changed   TEXT                           -- a retired row's reason (_ensure_columns)
+    why_changed   TEXT,                          -- a retired row's reason (_ensure_columns)
+    claimed_at    REAL,                          -- when the claim was first made; NULL reads as created_at
+    confirmed_at  REAL                           -- last said to still hold; NULL = never
 );
 
 -- THE invariant: one live value per (project, key). Partial index = sqlite
@@ -170,6 +172,10 @@ CREATE TABLE IF NOT EXISTS recheck (
     what        TEXT NOT NULL,       -- superseded | retired
     why_changed TEXT,
     at          REAL NOT NULL,
+    raised_by   TEXT,                -- NULL: a fact it rests on changed. Else who OUTSIDE the store
+                                     -- raised it (raise_recheck); on_project is then '@' + that name
+                                     -- and on_key what of theirs it is about
+    note        TEXT,                -- an outside flag's own words
     PRIMARY KEY (project, key, on_project, on_key)
 );
 """
@@ -293,9 +299,20 @@ class LociStore:
         nullable, so every older retired row reads as 'no reason given',
         which is what it was. It stays out of FTS: a retired row is found by
         its value and why, and its reason rides along on the hit."""
-        have = {r["name"] for r in self._conn.execute("PRAGMA table_info(facts)")}
-        if "why_changed" not in have:
-            self._conn.execute("ALTER TABLE facts ADD COLUMN why_changed TEXT")
+        added = False
+        for table, columns in (("facts", (("why_changed", "TEXT"),
+                                          # 15 Dec 2026: when the claim was first made (NULL reads as
+                                          # created_at, which is what every row meant until then) and
+                                          # when it was last said to still hold
+                                          ("claimed_at", "REAL"), ("confirmed_at", "REAL"))),
+                               # the same day: a recheck raised from outside the store, and what it says
+                               ("recheck", (("raised_by", "TEXT"), ("note", "TEXT")))):
+            have = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+            for name, kind in columns:
+                if name not in have:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+                    added = True
+        if added:
             self._conn.commit()
 
     def _reconcile_fts(self) -> None:
@@ -382,13 +399,14 @@ class LociStore:
         fact = Fact(project=w.project, key=w.key, value=w.value, why=w.why,
                     source=w.source, extra=w.extra)
         now = fact.created_at
+        reworded = bool(getattr(w, "reworded", False))
 
         cur = self._conn.cursor()
         try:
             cur.execute("BEGIN")
             # Find the current live row (if any) for this key.
             old = cur.execute(
-                "SELECT rowid, id FROM facts "
+                "SELECT rowid, id, created_at, claimed_at, confirmed_at FROM facts "
                 "WHERE project=? AND key=? AND superseded_at IS NULL",
                 (w.project, w.key),
             ).fetchone()
@@ -404,9 +422,18 @@ class LociStore:
                 )
                 if self._finder is not None:
                     self._finder.delete(old["rowid"])
-                self._flag_resting_on(cur, w.project, w.key, "superseded", w.why_changed, now)
-            # written again: whatever was waiting to be rechecked under it has been
-            cur.execute("DELETE FROM recheck WHERE project=? AND key=?", (w.project, w.key))
+                if reworded:
+                    # THE SAME CLAIM IN OTHER WORDS (15 Dec 2026). The claim is as old
+                    # as it was and was last confirmed when it was; nothing changed
+                    # under the facts that rest on it, so none is marked.
+                    fact.claimed_at = old["claimed_at"] if old["claimed_at"] is not None else old["created_at"]
+                    fact.confirmed_at = old["confirmed_at"]
+                else:
+                    self._flag_resting_on(cur, w.project, w.key, "superseded", w.why_changed, now)
+            if not (reworded and old is not None):
+                # written again: whatever was waiting to be rechecked under it has been.
+                # A rewording looked at the words and not at the claim, so there it stays.
+                cur.execute("DELETE FROM recheck WHERE project=? AND key=?", (w.project, w.key))
 
             self._insert_live(cur, fact)
             self._conn.commit()
@@ -420,10 +447,11 @@ class LociStore:
         the row, its FTS row, its vectors. Returns the rowid."""
         cur.execute(
             "INSERT INTO facts(id, project, key, value, why, source, "
-            "created_at, superseded_at, superseded_by, extra) "
-            "VALUES(?,?,?,?,?,?,?,NULL,NULL,?)",
+            "created_at, superseded_at, superseded_by, extra, claimed_at, confirmed_at) "
+            "VALUES(?,?,?,?,?,?,?,NULL,NULL,?,?,?)",
             (fact.id, fact.project, fact.key, fact.value, fact.why,
-             fact.source.value, fact.created_at, json.dumps(fact.extra)),
+             fact.source.value, fact.created_at, json.dumps(fact.extra),
+             fact.claimed_at if fact.claimed_at is not None else fact.created_at, fact.confirmed_at),
         )
         new_rowid = cur.lastrowid
         self._fts_insert(cur, new_rowid, fact.project, fact.key, fact.value, fact.why)
@@ -501,7 +529,10 @@ class LociStore:
                 raise ValueError(f"project={to_project!r} key={to_key!r} already holds a live value; "
                                  "supersede or move that one first")
             moved = Fact(project=to_project, key=to_key, value=old["value"], why=old["why"],
-                         source=old["source"], extra=json.loads(old["extra"]) if old["extra"] else {})
+                         source=old["source"], extra=json.loads(old["extra"]) if old["extra"] else {},
+                         # the same claim at a new address: as old as it was, confirmed when it was
+                         claimed_at=old["claimed_at"] if old["claimed_at"] is not None else old["created_at"],
+                         confirmed_at=old["confirmed_at"])
             cur.execute(
                 "UPDATE facts SET superseded_at=?, superseded_by=?, why_changed=? WHERE rowid=?",
                 (moved.created_at, moved.id, _clean(m.why_changed), old["rowid"]),
@@ -542,8 +573,12 @@ class LociStore:
         if _clean(w.why_changed) and not replaced:
             notes.append("why_changed was not kept: there was no live value to replace, and the "
                          "reason is kept on the value a write replaces.")
+        reworded = bool(getattr(w, "reworded", False))
+        if reworded and not replaced:
+            notes.append("reworded was given and there was no live value to reword: this is a new "
+                         "fact, and its claim is dated now.")
         notes += self._fold_notes(w.project)
-        if replaced:
+        if replaced and not reworded:
             n = self._conn.execute("SELECT COUNT(*) FROM rests_on WHERE on_project=? AND on_key=?",
                                    (w.project, w.key)).fetchone()[0]
             if n:
@@ -674,8 +709,10 @@ class LociStore:
                 out.append({"project": r[p], "key": r[k], "why": r["why"],
                             "value": live["value"] if live else None, "live": live is not None})
             return out
-        recheck = [{"on_project": r["on_project"], "on_key": r["on_key"], "what": r["what"],
-                    "why_changed": r["why_changed"], "at": r["at"]}
+        recheck = [({"by": r["raised_by"], "ref": r["on_key"], "what": r["what"], "note": r["note"], "at": r["at"]}
+                    if r["raised_by"] else
+                    {"on_project": r["on_project"], "on_key": r["on_key"], "what": r["what"],
+                     "why_changed": r["why_changed"], "at": r["at"]})
                    for r in self._conn.execute("SELECT * FROM recheck WHERE project=? AND key=? ORDER BY at",
                                                (project, key)).fetchall()]
         return {
@@ -690,7 +727,9 @@ class LociStore:
     def to_recheck(self) -> list[dict[str, Any]]:
         """Every live fact something it rests on changed under, oldest change
         first: the fact as it reads, and what changed (the value there now,
-        or None when it was retired, and why)."""
+        or None when it was retired, and why). A flag raised from outside the
+        store (raise_recheck) is listed among them with who raised it, what of
+        theirs it is about and what they say."""
         out: dict[tuple[str, str], dict[str, Any]] = {}
         for r in self._conn.execute("SELECT * FROM recheck ORDER BY at").fetchall():
             mine = self._live_value(r["project"], r["key"])
@@ -699,6 +738,10 @@ class LociStore:
             row = out.setdefault((r["project"], r["key"]), {
                 "project": r["project"], "key": r["key"], "value": mine["value"], "why": mine["why"],
                 "because": []})
+            if r["raised_by"]:
+                row["because"].append({"by": r["raised_by"], "ref": r["on_key"], "what": r["what"],
+                                       "note": r["note"], "at": r["at"]})
+                continue
             now = self._live_value(r["on_project"], r["on_key"])
             row["because"].append({"project": r["on_project"], "key": r["on_key"],
                                    "what": r["what"], "why_changed": r["why_changed"], "at": r["at"],
@@ -708,10 +751,92 @@ class LociStore:
     @_serialized
     def still_holds(self, project: str, key: str) -> int:
         """Looked at, and it still holds: what was waiting to be rechecked
-        under (project, key) is cleared. Returns how many were."""
+        under (project, key) is cleared, and the live value is stamped as
+        confirmed now, whether or not anything was waiting. Returns how many
+        were waiting.
+
+        The stamp is what stops the same question coming back (15 Dec 2026):
+        a fact said to still hold looked exactly as old as before, so anything
+        newer than it that disagreed raised the same flag again the next
+        night."""
         n = self._conn.execute("DELETE FROM recheck WHERE project=? AND key=?", (project, key)).rowcount
+        self._conn.execute("UPDATE facts SET confirmed_at=? WHERE project=? AND key=? AND superseded_at IS NULL",
+                           (time.time(), project, key))
         self._conn.commit()
         return n
+
+    @_serialized
+    def set_dates(self, project: str, key: str, claimed_at: Optional[float] = None,
+                  confirmed_at: Optional[float] = None) -> Optional[Fact]:
+        """Say outright when the live claim at (project, key) was first made,
+        when it was last confirmed, or both (schemas.FactDates). The live row
+        is stamped where it stands: no value changes, nothing is superseded,
+        nothing resting on it is marked. Returns the fact, or None with no
+        live value. Raises ValueError for no date at all, a date in the
+        future, or a confirmation earlier than the claim it confirms."""
+        if claimed_at is None and confirmed_at is None:
+            raise ValueError("give claimed_at, confirmed_at or both")
+        row = self._conn.execute(
+            "SELECT rowid, created_at, claimed_at, confirmed_at FROM facts "
+            "WHERE project=? AND key=? AND superseded_at IS NULL", (project, key)).fetchone()
+        if row is None:
+            return None
+        soon = time.time() + 60.0
+        claimed = float(claimed_at) if claimed_at is not None else (
+            row["claimed_at"] if row["claimed_at"] is not None else row["created_at"])
+        confirmed = float(confirmed_at) if confirmed_at is not None else row["confirmed_at"]
+        if claimed > soon or (confirmed is not None and confirmed > soon):
+            raise ValueError("a claim cannot be made or confirmed in the future")
+        if confirmed_at is not None and confirmed < claimed:
+            raise ValueError("a claim cannot be confirmed before it was made")
+        self._conn.execute("UPDATE facts SET claimed_at=?, confirmed_at=? WHERE rowid=?",
+                           (claimed, confirmed, row["rowid"]))
+        self._conn.commit()
+        return self.get_fact(project, key)
+
+    @_serialized
+    def raise_recheck(self, project: str, key: str, by: str, ref: str, what: str = "disagrees",
+                      note: Optional[str] = None, at: Optional[float] = None) -> dict[str, Any]:
+        """Something outside the store says the live value at (project, key)
+        may no longer hold (schemas.RecheckRaise). {raised, stands_since, why}.
+
+        Raised once for each (by, ref): raising it again changes nothing. Not
+        raised at all when `at`, the date of what they hold, is no later than
+        the fact stands since (the later of when its claim was made and when it
+        was last confirmed): the fact has already answered that. It clears the
+        way every recheck does, when the fact is written again (not reworded)
+        or said to still hold. Raises LookupError with no live value and
+        ValueError without a `by` and a `ref`."""
+        by, ref = (by or "").strip(), (ref or "").strip()
+        if not by or not ref:
+            raise ValueError("a flag says who raises it (by) and what of theirs it is about (ref)")
+        row = self._conn.execute(
+            "SELECT created_at, claimed_at, confirmed_at FROM facts "
+            "WHERE project=? AND key=? AND superseded_at IS NULL", (project, key)).fetchone()
+        if row is None:
+            raise LookupError(f"no live fact for project={project!r} key={key!r}")
+        stands = max(row["claimed_at"] if row["claimed_at"] is not None else row["created_at"],
+                     row["confirmed_at"] or 0.0)
+        if at is not None and float(at) <= stands:
+            return {"raised": False, "stands_since": stands,
+                    "why": "the fact was written or confirmed after that"}
+        new = self._conn.execute(
+            "INSERT OR IGNORE INTO recheck (project, key, on_project, on_key, what, why_changed, at, raised_by, note) "
+            "VALUES (?,?,?,?,?,NULL,?,?,?)",
+            (project, key, "@" + by, ref, (what or "").strip() or "disagrees",
+             float(at) if at is not None else time.time(), by, _clean(note))).rowcount > 0
+        self._conn.commit()
+        return {"raised": new, "stands_since": stands, "why": None if new else "already raised"}
+
+    @_serialized
+    def drop_recheck(self, project: str, key: str, by: str, ref: str) -> bool:
+        """Take back a flag raised from outside: whoever raised it no longer
+        says so. True when there was one."""
+        n = self._conn.execute(
+            "DELETE FROM recheck WHERE project=? AND key=? AND on_project=? AND on_key=? AND raised_by IS NOT NULL",
+            (project, key, "@" + (by or "").strip(), (ref or "").strip())).rowcount
+        self._conn.commit()
+        return n > 0
 
     @_serialized
     def city(self) -> dict[str, Any]:
@@ -945,13 +1070,18 @@ class LociStore:
 
     @_serialized
     def list_facts(self, project: Optional[str] = None,
-                   include_superseded: bool = False) -> list[Fact]:
+                   include_superseded: bool = False, since: Optional[float] = None) -> list[Fact]:
         """All live facts, optionally scoped to a project. For the viewer and
-        bulk export."""
+        bulk export. `since`: only the ones whose CLAIM was made at or after
+        that time, so a new fact and a change of mind, and never a rewording
+        or a move."""
         q = "SELECT * FROM facts"
         clauses, params = [], []
         if not include_superseded:
             clauses.append("superseded_at IS NULL")
+        if since is not None:
+            clauses.append("COALESCE(claimed_at, created_at) >= ?")
+            params.append(float(since))
         if project is not None:
             clauses.append("project=?")
             params.append(project)
@@ -1300,8 +1430,9 @@ class LociStore:
         ordered = sorted(hits.values(), key=lambda h: h.score, reverse=True)[:n_results]
         for h in ordered:
             if h.live:
-                under = [f"{r['on_project']}/{r['on_key']} {r['what']}" for r in self._conn.execute(
-                    "SELECT on_project, on_key, what FROM recheck WHERE project=? AND key=?",
+                under = [(f"{r['raised_by']}:{r['on_key']} {r['what']}" if r["raised_by"] else
+                          f"{r['on_project']}/{r['on_key']} {r['what']}") for r in self._conn.execute(
+                    "SELECT on_project, on_key, what, raised_by FROM recheck WHERE project=? AND key=?",
                     (h.project, h.key)).fetchall()]
                 if under:
                     h.recheck = under
@@ -1398,6 +1529,9 @@ def _row_to_fact(row: sqlite3.Row) -> Fact:
         created_at=row["created_at"], superseded_at=row["superseded_at"],
         superseded_by=row["superseded_by"], why_changed=row["why_changed"],
         extra=json.loads(row["extra"]) if row["extra"] else {},
+        # blank on a row from before the columns: the claim reads as old as the row
+        claimed_at=row["claimed_at"] if "claimed_at" in row.keys() else None,
+        confirmed_at=row["confirmed_at"] if "confirmed_at" in row.keys() else None,
     )
 
 
@@ -1433,7 +1567,8 @@ def _hit(f: Fact, score: float, kind: str,
                      why=f.why, score=score, match_kind=kind,
                      source=f.source.value, raw_distance=raw_distance,
                      live=f.is_live, superseded_at=f.superseded_at,
-                     why_changed=f.why_changed, figures=len(f.figures))
+                     why_changed=f.why_changed, figures=len(f.figures),
+                     claimed_at=f.claimed_at, confirmed_at=f.confirmed_at)
 
 
 # An exact-key hit on a RETIRED value, when history was asked for. Below the
