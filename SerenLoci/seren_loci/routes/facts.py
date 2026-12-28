@@ -34,6 +34,15 @@ async def recheck(request: Request):
     return {"count": len(rows), "facts": rows}
 
 
+@router.get("/tidy")
+async def tidy(request: Request):
+    """Every live fact looked at the way a write is (28 Dec 2026): no why,
+    runs long, a part past the finder's window, project names that read as
+    one, a key under more than one project. Read-only; nothing here is a
+    fault, and whoever lives in the store decides what to do."""
+    return request.app.state.store.tidy_view()
+
+
 @router.get("/city")
 async def city(request: Request):
     """Every live fact as a skyline: a tower per project, a floor per fact

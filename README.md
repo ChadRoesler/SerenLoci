@@ -219,6 +219,7 @@ All optional: with no file at all the defaults below are what runs. `SEREN_LOCI_
 | `DELETE /fact/figures/{digest}` | Take one figure off the live value. |
 | `GET /figures` | Every figure kept, once each, newest first, with the facts citing it. |
 | `GET /facts` | All live facts, optionally one project's. `include_superseded=true` folds the history in; `since` keeps the claims made at or after a time. |
+| `GET /tidy` | Every live fact looked at the way a write is: no why, runs long, a part past the finder's window, project names that read as one, a key under more than one project. Read-only (`facts_to_tidy`). |
 | `GET /counts` | `{live, history, projects}`: the store at a glance. |
 | `GET /city` | Every live fact as a skyline: a tower per project, a floor per fact, and the skyways between facts that rest on each other. |
 | `POST /search` | Find facts. An exact key leads at score 1.0; below it, a match on the words, and on the meaning too when a model is set. |

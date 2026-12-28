@@ -445,6 +445,23 @@ class LociToolImpl:
         }
 
     # -- bulk -------------------------------------------------------------
+    def facts_to_tidy(self) -> dict:
+        """Every live fact looked at the way a write is, in one call: the
+        ones with no why (`no_why`), the ones that run long (`long`), the
+        ones with a part no vector holds (`past_the_window`), project names
+        written more than one way (`names_that_read_as_one`), and a key kept
+        under more than one project (`keys_under_more_than_one_project`).
+        `say` is the count of each in a sentence.
+
+        set_fact says these things about the one fact it writes. This is for
+        sitting down to tidy: which of mine are like this NOW, including the
+        ones written before a note existed. Read-only, and nothing here is a
+        fault. A key under two projects is often right (each project's own
+        port); it is listed because sometimes it is one fact written twice.
+        Tidy with set_fact (reworded=true when the claim does not change),
+        move_fact and forget_fact."""
+        return self.store.tidy_view()
+
     def list_facts(self, project: Optional[str] = None,
                    include_superseded: bool = False) -> dict:
         """List facts in scope - a whole project, or everything (project=None).
@@ -479,6 +496,7 @@ def register_tools(mcp: FastMCP, store: LociStore,
     mcp.tool()(impl.cite_fact)
     mcp.tool()(impl.uncite_fact)
     mcp.tool()(impl.facts_to_recheck)
+    mcp.tool()(impl.facts_to_tidy)
     mcp.tool()(impl.still_holds)
 
     return impl

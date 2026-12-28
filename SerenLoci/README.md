@@ -170,6 +170,7 @@ curl -X POST localhost:7422/search -H 'content-type: application/json' \
 | GET    | `/recheck`       | Every fact something it rests on changed under, or something outside the store flagged. |
 | GET    | `/city`          | The skyline: a tower per project, floors oldest first, skyways, and `home_project` (below). |
 | GET    | `/facts`         | List facts in scope (`?project=&include_superseded=&since=`). `since`: the claims made at or after that time. |
+| GET    | `/tidy`          | Every live fact looked at the way a write is: `no_why`, `long`, `past_the_window`, `names_that_read_as_one`, `keys_under_more_than_one_project`, and `say`. Read-only; nothing in it is a fault. |
 | GET    | `/counts`        | `{live, history, projects, figures}`.                  |
 | POST   | `/search`        | Exact + finder discovery, ranked.                      |
 | GET    | `/` `/health`    | Service info / liveness. `/` names the configured `embedder` (null on an embedding-free store). |

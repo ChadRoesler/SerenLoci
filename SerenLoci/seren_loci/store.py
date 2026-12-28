@@ -623,6 +623,59 @@ class LociStore:
                 f"fact{'' if r['c'] == 1 else 's'}). If they are one scope, move_fact brings them together."
                 for r in rows if r["project"] != project and _fold(r["project"]) == mine]
 
+    @_serialized
+    def tidy_view(self) -> dict[str, Any]:
+        """Every live fact looked at the way a write is, in one go (28 Dec
+        2026): the ones with no why, the ones that run long, the ones with a
+        part past the finder's window, project names that read as one, and
+        one key kept under more than one project.
+
+        A write says these things as notes on that one write, to whoever made
+        it. What nobody could ask was "which of mine are like this now": a
+        fact written before a note existed never heard it, and a cap or an
+        embedder that changes makes yesterday's fact long. Read-only, on no
+        timer, and nothing here is a fault: whoever lives in the store
+        decides what, if anything, to do. A key under two projects is often
+        right (each project's own `port`); it is listed because sometimes it
+        is one fact written twice."""
+        rows = self._conn.execute(
+            "SELECT project, key, value, why FROM facts WHERE superseded_at IS NULL ORDER BY project, key").fetchall()
+        no_why: list[dict[str, Any]] = []
+        long: list[dict[str, Any]] = []
+        past: list[dict[str, Any]] = []
+        names: dict[str, dict[str, int]] = {}
+        keys: dict[str, dict[str, set]] = {}
+        for r in rows:
+            at = {"project": r["project"], "key": r["key"]}
+            names.setdefault(_fold(r["project"]), {}).setdefault(r["project"], 0)
+            names[_fold(r["project"])][r["project"]] += 1
+            k = keys.setdefault(_fold(r["key"]), {"keys": set(), "projects": set()})
+            k["keys"].add(r["key"])
+            k["projects"].add(r["project"])
+            if not (r["why"] or "").strip():
+                no_why.append(at)
+            said = self._length_notes(r["value"])
+            if said:
+                long.append({**at, "note": said[0]})
+            if self._finder is not None:
+                beyond = self._finder.window_notes(r["project"], r["key"], r["value"], r["why"])
+                if beyond:
+                    past.append({**at, "notes": beyond})
+        fold = [[{"project": name, "facts": n} for name, n in sorted(group.items())]
+                for _, group in sorted(names.items()) if len(group) > 1]
+        twice = [{"key": sorted(k["keys"])[0], "written_as": sorted(k["keys"]), "projects": sorted(k["projects"])}
+                 for _, k in sorted(keys.items()) if len(k["projects"]) > 1]
+
+        def n(count: int, one: str, many: str) -> str:
+            return f"{count} {one if count == 1 else many}"
+        window = "a part past the finder's window"
+        say = (f"{n(len(rows), 'live fact', 'live facts')}: {n(len(no_why), 'has no why', 'have no why')}, "
+               f"{n(len(long), 'runs long', 'run long')}, {n(len(past), 'has ' + window, 'have ' + window)}; "
+               f"{n(len(fold), 'project name is written more than one way', 'project names are written more than one way')}, "
+               f"{n(len(twice), 'key sits under more than one project', 'keys sit under more than one project')}.")
+        return {"facts": len(rows), "no_why": no_why, "long": long, "past_the_window": past,
+                "names_that_read_as_one": fold, "keys_under_more_than_one_project": twice, "say": say}
+
     # ──────────────────────────────────────────────────────────────────
     #  READ - rung 1: exact deterministic lookup (the spine)
     # ──────────────────────────────────────────────────────────────────

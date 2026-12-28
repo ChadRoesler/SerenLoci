@@ -41,10 +41,10 @@ def test_mount_requires_store():
 def test_mount_succeeds_and_registers_tools(app_with_store):
     mcp = mount_mcp_routes(app_with_store)
     assert mcp is not None
-    # all fourteen tools registered: seven for the facts (move_fact, 19 Oct
+    # all fifteen tools registered: seven for the facts (move_fact, 19 Oct
     # 2026), three for their figures (15 Oct 2026), four for what a fact
-    # rests on (23 Oct 2026)
-    assert _count_tools(mcp) == 14
+    # rests on (23 Oct 2026), and the tidy-up view (facts_to_tidy, 28 Dec 2026)
+    assert _count_tools(mcp) == 15
 
 
 def test_mount_sets_streamable_path_to_root(app_with_store):
